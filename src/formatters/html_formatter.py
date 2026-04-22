@@ -152,6 +152,22 @@ def render_card(
         f'No metadata resolved · {trace.total_s:.1f}s'
     )
 
+    # LLM / GPU / token line — only when the LLM fired.
+    llm_line = trace.llm_line()
+    llm_html = (
+        f'<div class="authors">🤖 {html.escape(llm_line)}</div>'
+        if llm_line else ''
+    )
+
+    # Any hard errors collected during extraction — never silent.
+    errors_html = ''
+    if trace.errors:
+        items = ''.join(
+            f'<div class="upgrade" style="background:#3d242a;border-color:#4a2f36;color:#e09aa0;">'
+            f'⚠ {html.escape(e)}</div>' for e in trace.errors
+        )
+        errors_html = f'<div style="margin-top:8px">{items}</div>'
+
     return f'''
 <div class="card">
   <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -161,6 +177,8 @@ def render_card(
     </div>
     <div class="authors">{html.escape(summary_line)}</div>
   </div>
+  {llm_html}
+  {errors_html}
   <div class="parent">{parent_html}</div>
   {meta_html}
   <details>

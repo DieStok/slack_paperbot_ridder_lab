@@ -94,7 +94,16 @@ def _diagnostics_elements(trace: Optional[ChainTrace]) -> List[str]:
     if summary:
         # Prefix with a small emoji to match visual weight of the paper blocks
         lines.append(f":stopwatch: {summary}")
-    # Surface upgrade nudges one-per-line, if any
+    # Second line: LLM-path details (model, GPU, token counts, VRAM stats) only
+    # when the LLM actually fired.
+    llm_line = trace.llm_line()
+    if llm_line:
+        lines.append(f":robot_face: {llm_line}")
+    # Third: any hard errors collected during extraction — never make a
+    # broken run silent.
+    for err in trace.error_lines():
+        lines.append(f":warning: {err}")
+    # Finally: upgrade nudges
     for u in trace.upgrades_available:
         lines.append(
             f":arrow_up: `{u.package}` {u.installed_version} → {u.latest_version} "

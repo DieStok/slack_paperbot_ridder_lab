@@ -53,6 +53,10 @@ class OllamaClient:
         self._num_predict = num_predict
         self._temperature = temperature
 
+    @property
+    def model(self) -> str:
+        return self._model
+
     def chat_json(
         self,
         *,
@@ -118,6 +122,19 @@ class OllamaClient:
             except ValidationError as e:
                 raise LlmError(f"JSON did not validate against schema: {e}") from e
 
+        # Attach token counts from the Ollama response — useful for diagnostics.
+        # Ollama's /api/chat returns `prompt_eval_count` + `eval_count`.
+        prompt_tokens = getattr(response, 'prompt_eval_count', None) or (
+            response.get('prompt_eval_count') if isinstance(response, dict) else None
+        )
+        out_tokens = getattr(response, 'eval_count', None) or (
+            response.get('eval_count') if isinstance(response, dict) else None
+        )
+        parsed.setdefault('__ollama_usage__', {})
+        parsed['__ollama_usage__'] = {
+            'prompt_tokens': prompt_tokens,
+            'response_tokens': out_tokens,
+        }
         return parsed
 
     # Useful for upgrade checks + runner availability pings

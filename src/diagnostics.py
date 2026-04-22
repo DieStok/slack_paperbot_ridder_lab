@@ -53,10 +53,18 @@ class ChainTrace:
     steps: List[StepTiming] = field(default_factory=list)
     producing_step: Optional[str] = None     # which step yielded PaperMetadata that survived
     crawl4ai_artifacts: List[str] = field(default_factory=list)
-    llm_request_tokens: Optional[int] = None
-    llm_response_tokens: Optional[int] = None
+    llm_request_tokens: Optional[int] = None       # prompt tokens (from Ollama response if available, else approx)
+    llm_response_tokens: Optional[int] = None      # generated tokens
+    llm_model: Optional[str] = None                # e.g. "batiai/qwen3.6-35b:q6"
     ollama_cold_start_s: Optional[float] = None
     upgrades_available: List[UpgradeAvailable] = field(default_factory=list)
+    # GPU + memory profiling (populated by LlmMetadataExtractor when available).
+    gpu_info: Optional[str] = None                 # e.g. "NVIDIA A100-SXM4-80GB (80GB)"
+    gpu_memory_stats: Optional[dict] = None        # {'samples', 'median_mib', 'mean_mib', 'max_mib'}
+    # Hard errors surfaced during extraction (one-line messages). These are
+    # displayed in the Slack diagnostics footer and in dry-run HTML, so a
+    # non-successful run is never invisible.
+    errors: List[str] = field(default_factory=list)
 
     @property
     def total_s(self) -> float:
@@ -102,6 +110,37 @@ class ChainTrace:
             else ""
         )
         return f"Resolved via {path}  ·  {self.total_s:.1f}s{ident}"
+
+    def llm_line(self) -> Optional[str]:
+        """Second-line Slack footer detail, only when the LLM path fired."""
+        if (self.llm_request_tokens is None and self.llm_response_tokens is None
+                and not self.llm_model and not self.gpu_info):
+            return None
+        parts = []
+        if self.llm_model:
+            parts.append(f"model `{self.llm_model}`")
+        if self.gpu_info:
+            parts.append(f"gpu `{self.gpu_info}`")
+        if self.llm_request_tokens is not None or self.llm_response_tokens is not None:
+            parts.append(
+                f"tokens in/out: {self.llm_request_tokens or '?'}"
+                f"/{self.llm_response_tokens or '?'}"
+            )
+        if self.gpu_memory_stats and self.gpu_memory_stats.get('samples', 0) > 0:
+            s = self.gpu_memory_stats
+            parts.append(
+                f"vram n={s['samples']} median={s['median_mib']:.0f}MiB "
+                f"mean={s['mean_mib']:.0f}MiB max={s['max_mib']:.0f}MiB"
+            )
+        if self.ollama_cold_start_s is not None:
+            parts.append(f"cold-start {self.ollama_cold_start_s:.1f}s")
+        if self.crawl4ai_artifacts:
+            parts.append(f"artifact `{self.crawl4ai_artifacts[-1]}`")
+        return '  ·  '.join(parts) if parts else None
+
+    def error_lines(self) -> List[str]:
+        """One short string per hard error (for Slack footer + HTML report)."""
+        return list(self.errors)
 
 
 class _StepHandle:

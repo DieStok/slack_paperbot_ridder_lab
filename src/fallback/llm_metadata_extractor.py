@@ -12,6 +12,7 @@ Integration:
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -103,6 +104,11 @@ class LlmMetadataExtractor:
 
         try:
             client = self._build_client()
+            if trace is not None:
+                trace.llm_model = client.model
+                gpu = self._runner.gpu_info()
+                if gpu:
+                    trace.gpu_info = gpu
             data = client.chat_json(
                 system=_SYSTEM_PROMPT,
                 user=user_prompt,
@@ -111,12 +117,29 @@ class LlmMetadataExtractor:
             )
         except LlmError as e:
             self._log.warning(f'[llm-extractor] {e}')
+            if trace is not None:
+                trace.errors.append(f"llm: {str(e)[:160]}")
             return None
 
-        # Record rough token accounting for diagnostics
+        # Real token counts from the Ollama response (authoritative), else approx.
         if trace is not None:
-            trace.llm_request_tokens = _approx_tokens(_SYSTEM_PROMPT) + _approx_tokens(user_prompt)
-            trace.llm_response_tokens = _approx_tokens(str(data))
+            usage = (data or {}).get('__ollama_usage__') or {}
+            trace.llm_request_tokens = (
+                usage.get('prompt_tokens')
+                or (_approx_tokens(_SYSTEM_PROMPT) + _approx_tokens(user_prompt))
+            )
+            trace.llm_response_tokens = (
+                usage.get('response_tokens')
+                or _approx_tokens(json.dumps({k: v for k, v in data.items() if k != '__ollama_usage__'}))
+            )
+        # Drop the metadata-channel key before handing to PaperMetadata.
+        data.pop('__ollama_usage__', None)
+
+        # Read memory profiling snapshot (median/mean/max since job start).
+        if trace is not None:
+            stats = self._runner.gpu_memory_stats()
+            if stats:
+                trace.gpu_memory_stats = stats
 
         title = (data.get('title') or '').strip()
         authors = [a.strip() for a in (data.get('authors') or []) if isinstance(a, str) and a.strip()]

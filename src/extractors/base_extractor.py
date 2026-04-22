@@ -170,6 +170,7 @@ class DoiResolverExtractor:
                         self._log.warning(f"[{resolver.name}] error: {e}")
                         h.outcome = 'error'
                         h.detail = str(e)[:120]
+                        trace.errors.append(f"{resolver.name}: {str(e)[:160]}")
                         continue
                     if candidate is None:
                         h.outcome = 'miss'
@@ -191,6 +192,7 @@ class DoiResolverExtractor:
                         self._log.warning(f"[enrich:{enricher.name}] error: {e}")
                         h.outcome = 'error'
                         h.detail = str(e)[:120]
+                        trace.errors.append(f"enrich:{enricher.name}: {str(e)[:160]}")
                         continue
                     h.outcome = 'hit' if changed else 'skip'
 
@@ -227,6 +229,7 @@ class DoiResolverExtractor:
                     self._log.warning(f"[{name}] error: {e}")
                     h.outcome = 'error'
                     h.detail = str(e)[:120]
+                    trace.errors.append(f"{name}: {str(e)[:160]}")
                     continue
                 if candidate and candidate.is_valid():
                     h.outcome = 'hit'

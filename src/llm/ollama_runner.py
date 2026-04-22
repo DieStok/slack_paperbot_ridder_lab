@@ -79,6 +79,62 @@ class OllamaRunner:
                 return None
         return None
 
+    def gpu_info(self) -> Optional[str]:
+        """Return the one-line GPU description written by the sbatch script.
+
+        Example: `Tesla V100-PCIE-16GB, 16384 MiB` -> `Tesla V100-PCIE-16GB (16 GB)`.
+        """
+        gpu_file = self._project_root / 'data' / 'ollama_gpu.txt'
+        if not gpu_file.exists():
+            return None
+        try:
+            raw = gpu_file.read_text().strip()
+        except OSError:
+            return None
+        if not raw or 'unavailable' in raw.lower():
+            return None
+        # First line only (we care about GPU 0 when multi-GPU is unusual for this bot).
+        first = raw.splitlines()[0]
+        parts = [p.strip() for p in first.split(',')]
+        if len(parts) == 2 and parts[1].endswith('MiB'):
+            mib = int(parts[1].split()[0])
+            return f"{parts[0]} ({mib // 1024} GB)"
+        return first
+
+    def gpu_memory_stats(self) -> Optional[dict]:
+        """Return median/mean/max GPU memory-used from the profiling log.
+
+        None if the log doesn't exist or has no data points yet.
+        """
+        mem_file = self._project_root / 'data' / 'ollama_memory_log.csv'
+        if not mem_file.exists():
+            return None
+        try:
+            lines = mem_file.read_text().splitlines()
+        except OSError:
+            return None
+        # Skip header
+        values = []
+        for line in lines[1:]:
+            parts = line.split(',')
+            if len(parts) < 3:
+                continue
+            try:
+                values.append(float(parts[2]))   # memory_used_mib
+            except ValueError:
+                continue
+        if not values:
+            return None
+        values.sort()
+        n = len(values)
+        median = values[n // 2] if n % 2 else (values[n // 2 - 1] + values[n // 2]) / 2
+        return {
+            'samples': n,
+            'median_mib': median,
+            'mean_mib': sum(values) / n,
+            'max_mib': max(values),
+        }
+
     def ping(self, url: str, timeout_s: float = 3) -> bool:
         try:
             r = requests.get(f"{url.rstrip('/')}/api/tags", timeout=timeout_s)
@@ -150,16 +206,33 @@ class OllamaRunner:
             return False
 
     def _sbatch_script(self) -> str:
-        """Compose the sbatch body for `start_ollama.sh`."""
+        """Compose the sbatch body for `start_ollama.sh`.
+
+        GPU-request precedence (SLURM rejects mixing typed `--gres=gpu:<sku>:N`
+        with untyped `--gpus-per-node=N`):
+
+          1. If `sbatch.gres` is set  → emit only `#SBATCH --gres=<...>`
+          2. Else                     → emit only `#SBATCH --gpus-per-node=<N>`
+
+        Inspect available GPU types with `sinfo -o "%G %P %N"`.
+        """
         s = self._sbatch
         state_file = self._state_file.resolve()
+        gres = (s.get('gres') or '').strip()
+        constraint = (s.get('constraint') or '').strip()
+        if gres:
+            gpu_line = f"#SBATCH --gres={gres}"
+        else:
+            gpu_line = f"#SBATCH --gpus-per-node={s.get('gpus_per_node', 1)}"
+        constraint_line = f"#SBATCH --constraint={constraint}" if constraint else ""
         return f"""#!/bin/bash
 #SBATCH --job-name=paperbot_ollama
 #SBATCH --account={s.get('account', 'compgen')}
 #SBATCH --partition={s.get('partition', 'gpu')}
-#SBATCH --gpus-per-node={s.get('gpus_per_node', 1)}
+{gpu_line}
+{constraint_line}
 #SBATCH --cpus-per-task={s.get('cpus_per_task', 8)}
-#SBATCH --mem={s.get('mem', '64G')}
+#SBATCH --mem={s.get('mem', '128G')}
 #SBATCH --time={s.get('time', '04:00:00')}
 #SBATCH --output={self._project_root.resolve()}/logs/ollama_%j.out
 #SBATCH --error={self._project_root.resolve()}/logs/ollama_%j.err
@@ -167,6 +240,27 @@ class OllamaRunner:
 set -eo pipefail
 
 cd {self._scripts_dir}
+
+# --- GPU info snapshot (once) ---
+# Captures SKU + total VRAM so the bot can attach it to diagnostics footers.
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader \\
+  > {self._project_root.resolve()}/data/ollama_gpu.txt 2>/dev/null || echo 'nvidia-smi unavailable' > {self._project_root.resolve()}/data/ollama_gpu.txt
+
+# --- Memory profiling (every 150 s = 2.5 min) in the background ---
+# Column format: epoch,gpu_index,memory_used_mib,memory_free_mib,utilization_gpu_pct
+{{
+  echo "epoch,gpu_index,memory_used_mib,memory_free_mib,utilization_gpu_pct" > {self._project_root.resolve()}/data/ollama_memory_log.csv
+  while true; do
+    ts=$(date +%s)
+    nvidia-smi --query-gpu=index,memory.used,memory.free,utilization.gpu \\
+               --format=csv,noheader,nounits 2>/dev/null | \\
+      awk -v t="$ts" -F', ' '{{print t","$1","$2","$3","$4}}' \\
+      >> {self._project_root.resolve()}/data/ollama_memory_log.csv
+    sleep 150
+  done
+}} &
+MEM_MONITOR_PID=$!
+trap "kill $MEM_MONITOR_PID 2>/dev/null || true" EXIT
 
 # KV-cache quantization halves VRAM footprint at 128k context (Unsloth: lossless).
 export OLLAMA_KV_CACHE_TYPE={self._kv_cache_type}

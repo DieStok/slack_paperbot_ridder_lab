@@ -98,33 +98,43 @@ fallback:
   llm:
     enabled: true
     # Model tag — primary: text-only Qwen3.6 repack (resolves the Unsloth
-    # mmproj-split Ollama blocker).
-    #   :iq3  = 13 GB weights, fits a V100-16 GB;   fine on any GPU we have
+    # mmproj-split Ollama blocker). Per batiai model card:
+    #   :iq3  = 13 GB weights, fits 16 GB VRAM
     #   :iq4  = 18 GB weights, needs 24 GB+ VRAM
-    #   :q6   = 27 GB weights, needs 36 GB+ VRAM (A100/H100)
+    #   :q6   = 27 GB weights, needs 36 GB+ VRAM (A100/H100-class)
     # Documented backup if Qwen3.6 ever breaks on Ollama: gemma4:26b-a4b-it-q8_0
-    model: "batiai/qwen3.6-35b:iq3"
+    model: "batiai/qwen3.6-35b:q6"
     # Null => OllamaRunner auto-discovers (cached in endpoint_state_file).
     ollama_endpoint: null
     endpoint_state_file: "data/ollama_endpoint.txt"
     ollama_scripts_dir: "/hpc/compgen/projects/ollama/ollama_run/analysis/dstoker"
-    # Context window. Plan default was 128k but at :iq3 on a 16 GB card, KV
-    # cache at 128k blows the budget. 32k is a better fit for V100-16 GB and
-    # still covers typical scholarly page markdown (~3k tokens post-prune).
-    context_length: 32000
-    # Clip crawl4ai markdown to this many tokens before hand-off.
-    max_input_tokens: 24000
+    # Context window — 128k so full-page markdown from crawl4ai never truncates.
+    # KV cache at 128k with q8_0 quantization is ~13-18 GB on top of weights,
+    # which is why sbatch.mem + GPU VRAM below are sized for A100/H100-class.
+    context_length: 128000
+    max_input_tokens: 96000
     temperature: 0.0
-    request_timeout_s: 180
+    request_timeout_s: 300    # first chat call on a cold model can take >180s
     num_predict: 2048         # hard cap on LLM output (plan: anti-runaway guard)
-    kv_cache_type: "q8_0"     # halves KV VRAM; Unsloth reports lossless
+    kv_cache_type: "q8_0"     # halves KV VRAM at 128k; Unsloth reports lossless
     sbatch:
       account: "compgen"
       partition: "gpu"
       gpus_per_node: 1
       cpus_per_task: 8
-      mem: "64G"
+      mem: "128G"             # host RAM; SLURM GRES request is what controls VRAM
       time: "04:00:00"
+      # SLURM GRES spec — explicitly request a large-VRAM GPU for :q6 + 128k.
+      # Inspect available SKUs on this cluster with `sinfo -o "%G %P %N"`.
+      # Known SKUs on the De Ridder HPC (2026):
+      #   gpu:7g.79gb:1          — 79 GB MIG slice, fits :q6 at 128k cleanly  (recommended)
+      #   gpu:quadro_rtx_6000:1  — 24 GB, enough for :iq4 at moderate context
+      #   gpu:tesla_v100-pcie-16gb:1 — 16 GB, only fits :iq3
+      #   gpu:2g.20gb:1          — 20 GB MIG slice, fits :iq4 with small context
+      # If both `gres` and `gpus_per_node` are set, `gres` wins (SLURM rejects
+      # mixing typed + untyped GPU requests).
+      gres: "gpu:7g.79gb:1"
+      constraint: ""
 
 # Dry-run mode (Phase 3)
 dryrun:
