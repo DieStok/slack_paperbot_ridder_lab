@@ -15,6 +15,7 @@ Two code paths:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -24,6 +25,18 @@ from ...utils.config_loader import get_project_root
 from ...utils.logger import get_logger
 from ..patterns import ClassifiedLink, extract_from_text
 from ._base import LinkSource
+
+
+_ARXIV_PDF_RE = re.compile(r'^(https?://arxiv\.org)/pdf/([^/?#]+?)(?:\.pdf)?(?:[?#].*)?$', re.I)
+
+
+def _normalize_url_for_fetch(url: str) -> str:
+    """arxiv.org/pdf/<id> points at a PDF that chromium can't render; rewrite
+    to the abs page so crawl4ai gets actual HTML to scan."""
+    m = _ARXIV_PDF_RE.match(url)
+    if not m:
+        return url
+    return f'{m.group(1)}/abs/{m.group(2)}'
 
 
 class Crawl4AiPageSource(LinkSource):
@@ -61,12 +74,13 @@ class Crawl4AiPageSource(LinkSource):
             self._log.info(f'[crawl4ai_page] crawl4ai extra not installed: {e}')
             return None, []
 
+        fetch_url = _normalize_url_for_fetch(meta.url)
         try:
             fallback = Crawl4AiFallback(self._cfg, project_root=get_project_root())
             # `_crawl` is synchronous and internally drives its own asyncio.run.
             # We call it directly — any outer async context would lead to a
             # nested asyncio.run error, which we surface as an INFO and skip.
-            _, markdown = fallback._crawl(meta.url, trace)  # noqa: SLF001 — deliberate reuse
+            _, markdown = fallback._crawl(fetch_url, trace)  # noqa: SLF001 — deliberate reuse
         except Exception as e:              # noqa: BLE001
             self._log.info(f'[crawl4ai_page] fetch error: {e}')
             return None, []

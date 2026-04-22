@@ -29,53 +29,51 @@ def format_as_blocks(
     Returns:
         List of Slack Block Kit block dicts
     """
-    # Compact layout: fewer blocks + shorter per-section text so Slack doesn't
-    # hide anything behind "Show more". Structure:
-    #   [section]  "📄 *Title*  ·  _Authors (Year)_"
-    #   [section]  "📝 _abstract_"         (split into N blocks if long)
-    #   [section]  "🔗 Links: • DOI • arXiv • Source"
-    #   [section]  "🔧 Code & Data …"        (only when non-empty; may be 2 blocks)
-    #   [section]  "*📚 Citation (APA 7th)* ```…```"
-    #   [context]  ":stopwatch: Resolved via …"   (diagnostic_output: true only)
     blocks = []
 
-    # Title + authors on ONE line — removes the old "📄 Research Paper" header
-    # + divider + standalone authors block (three blocks of chrome, nothing
-    # else). Mirrors the multipaper `compact` renderer's title-line style.
-    head_parts = []
+    # Header
+    blocks.append(create_header("📄 Research Paper"))
+
+    # Divider
+    blocks.append(create_divider())
+
+    # Title (large, bold)
     if metadata.title:
-        head_parts.append(f"📄  *{metadata.title}*")
+        blocks.append(create_section(f"*{metadata.title}*"))
+
+    # Authors
     if metadata.authors:
         authors_text = format_authors_short(metadata.authors, max_display=4)
         year = extract_year(metadata)
         if year:
             authors_text = f"{authors_text} ({year})"
-        head_parts.append(f"_{authors_text}_")
-    if head_parts:
-        blocks.append(create_section('  ·  '.join(head_parts)))
+        blocks.append(create_section(f"👥 {authors_text}"))
 
-    # Abstract — never truncate. Split long abstracts across multiple section
-    # blocks so Slack doesn't collapse any single one behind "Show more". Each
-    # chunk caps at ~500 chars (tight enough for every Slack client we've
-    # seen to render in full).
+    # Abstract — never truncate, keep as one section. Slack may collapse
+    # long abstracts behind "Show more"; splitting across blocks produced
+    # worse visual clutter in multi-paper threads so we accept the collapse.
     if metadata.abstract:
-        blocks.extend(_format_abstract_blocks(metadata.abstract))
+        blocks.append(create_section(f"📝 _{metadata.abstract}_"))
 
-    # Links — one section, inline bullets.
+    # Links section
     links = build_links_section(metadata)
     if links:
         blocks.append(create_section(links))
 
+    # Divider before citation
+    blocks.append(create_divider())
+
     # Code & Data section (only when the enricher found links).
     code_data_blocks = _format_code_data_section(metadata)
     if code_data_blocks:
+        blocks.append(create_divider())
         blocks.extend(code_data_blocks)
 
-    # Citation — fold the label into the same section as the code block so
-    # Slack treats them as one visual unit. One block instead of two.
+    # APA Citation
     citation = format_apa_citation(metadata)
     if citation:
-        blocks.append(create_section(f"*📚 Citation (APA 7th)*\n```{citation}```"))
+        blocks.append(create_section("*📚 Citation (APA 7th)*"))
+        blocks.append(create_section(f"```{citation}```"))
 
     # Diagnostics footer (opt-in via config.diagnostic_output)
     diag_elems = _diagnostics_elements(trace)
@@ -83,102 +81,6 @@ def format_as_blocks(
         blocks.append(create_context(diag_elems))
 
     return blocks
-
-
-def _format_abstract_blocks(abstract: str) -> List[Dict[str, Any]]:
-    """Split an abstract into one-or-more section blocks, each short enough
-    that Slack renders it in full (no "Show more" disclosure).
-
-    First block carries the 📝 emoji; continuation blocks don't. Content is
-    wrapped in mrkdwn italics (`_ … _`). Chunks are cut on paragraph breaks
-    first, then sentence boundaries, never mid-word.
-
-    Slack's section-text hard limit is 3000 chars. The soft "Show more"
-    threshold is lower and UI-dependent; staying under ~900 chars per chunk
-    empirically avoids the collapse.
-    """
-    # Empirical Slack thresholds: long sections show "Show more" around
-    # ~700-800 chars in the desktop client, lower on mobile. 500 chars soft
-    # keeps every client happy and still fits typical abstracts in ≤4 blocks.
-    CHUNK_SOFT = 500
-    CHUNK_HARD = 2900         # never exceed this per block (Slack limit 3000)
-
-    text = abstract.strip()
-    if not text:
-        return []
-
-    chunks = _chunk_for_slack(text, CHUNK_SOFT, CHUNK_HARD)
-    out: List[Dict[str, Any]] = []
-    for i, chunk in enumerate(chunks):
-        prefix = "📝 _" if i == 0 else "_"
-        out.append(create_section(f"{prefix}{chunk}_"))
-    return out
-
-
-def _chunk_for_slack(text: str, soft: int, hard: int) -> List[str]:
-    """Break `text` into chunks each <= `hard` chars, preferring boundaries
-    in this priority: paragraph (double newline) → sentence → word."""
-    if len(text) <= soft:
-        return [text]
-
-    # Try paragraph splits first.
-    paragraphs = [p.strip() for p in text.split('\n\n') if p.strip()]
-    if len(paragraphs) > 1:
-        out: List[str] = []
-        buf = ''
-        for p in paragraphs:
-            candidate = (buf + '\n\n' + p).strip() if buf else p
-            if len(candidate) <= soft:
-                buf = candidate
-            else:
-                if buf:
-                    out.append(buf)
-                # If a single paragraph is still too long, sentence-split it.
-                if len(p) > hard:
-                    out.extend(_sentence_chunks(p, soft, hard))
-                    buf = ''
-                else:
-                    buf = p
-        if buf:
-            out.append(buf)
-        return out
-
-    # One-paragraph path: sentence-split.
-    return _sentence_chunks(text, soft, hard)
-
-
-def _sentence_chunks(text: str, soft: int, hard: int) -> List[str]:
-    import re as _re
-    sentences = _re.split(r'(?<=[\.\!\?])\s+', text)
-    out: List[str] = []
-    buf = ''
-    for s in sentences:
-        candidate = (buf + ' ' + s).strip() if buf else s
-        if len(candidate) <= soft:
-            buf = candidate
-        else:
-            if buf:
-                out.append(buf)
-            if len(s) > hard:
-                # Extreme case: sentence > hard limit. Fall back to word-split.
-                words = s.split()
-                buf = ''
-                for w in words:
-                    candidate = (buf + ' ' + w).strip() if buf else w
-                    if len(candidate) <= soft:
-                        buf = candidate
-                    else:
-                        if buf:
-                            out.append(buf)
-                        buf = w
-                if buf:
-                    out.append(buf)
-                    buf = ''
-            else:
-                buf = s
-    if buf:
-        out.append(buf)
-    return out
 
 
 def _format_code_data_section(metadata: PaperMetadata) -> List[Dict[str, Any]]:
