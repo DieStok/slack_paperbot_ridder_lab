@@ -58,19 +58,25 @@ def is_blog_platform(url: str) -> bool:
     return any(blog in domain for blog in get_blog_platforms())
 
 
-def get_first_paper_url(
+def get_all_paper_urls(
     text: str,
     follow_redirects: bool = True,
-) -> Optional[str]:
-    """Return the first URL in `text` that looks like a paper link.
+) -> List[str]:
+    """Return every supported paper URL in `text`, preserving source order.
 
-    Skips code platforms / blogs, optionally follows redirects, then checks
-    `extractors.is_supported_url` for locator-chain coverage.
+    Order matters: multi-paper posts (e.g. a "15 Papers That Changed AI" list)
+    render replies in the same order the URLs appeared in the source message.
+    See the order-preservation invariant in
+    `docs/plans/2026-04-22-feat-code-data-link-enrichment-plan.md`.
+
+    De-duplicated by final URL (after redirect resolution) while keeping the
+    first occurrence's index.
     """
     logger = get_logger()
-    urls = extract_urls_from_text(text)
+    out: List[str] = []
+    seen: set[str] = set()
 
-    for url in urls:
+    for url in extract_urls_from_text(text):
         if is_code_platform(url):
             logger.debug(f"Skipping code platform URL: {url}")
             continue
@@ -78,48 +84,64 @@ def get_first_paper_url(
             logger.debug(f"Skipping blog platform URL: {url}")
             continue
         final_url = get_final_url(url) if follow_redirects else url
-        if is_supported_url(final_url):
-            return final_url
-    return None
+        if not is_supported_url(final_url):
+            continue
+        if final_url in seen:
+            continue
+        seen.add(final_url)
+        out.append(final_url)
+    return out
+
+
+def get_first_paper_url(
+    text: str,
+    follow_redirects: bool = True,
+) -> Optional[str]:
+    """Return the first URL in `text` that looks like a paper link.
+
+    Thin wrapper over `get_all_paper_urls`, kept for backwards compatibility
+    with `notebooks/dry_run.ipynb` and any external callers pre-dating
+    multi-paper support.
+    """
+    urls = get_all_paper_urls(text, follow_redirects=follow_redirects)
+    return urls[0] if urls else None
 
 
 def process_message(
     text: str,
-    *,
-    trace: Optional[ChainTrace] = None,
-) -> Optional[PaperMetadata]:
-    """Main entry from bot.run_bot — text → PaperMetadata or None.
+) -> List[Tuple[Optional[PaperMetadata], ChainTrace]]:
+    """Main entry from bot.run_bot — text → list of (metadata, trace) per URL.
 
-    The optional `trace` is mutated in place with per-step timings so callers
-    (live posts with `diagnostic_output: true`, dry-run reports) can surface
-    the chain trace without re-running.
+    Order-preserving: the i-th tuple corresponds to the i-th paper URL in the
+    source text (after code/blog filtering + de-dup by final URL). Every URL
+    gets its own trace; failed resolutions keep their trace so diagnostics
+    still flow.
+
+    Returns an empty list when the message contains no supported paper URL
+    (pure text, only blog/code links, etc.).
     """
     logger = get_logger()
-    paper_url = get_first_paper_url(text)
-    if not paper_url:
-        return None
-    logger.info(f"Found paper URL: {paper_url}")
+    paper_urls = get_all_paper_urls(text)
+    if not paper_urls:
+        return []
+    logger.info(f"Found {len(paper_urls)} paper URL(s): {', '.join(paper_urls[:3])}"
+                + (f" …and {len(paper_urls) - 3} more" if len(paper_urls) > 3 else ""))
 
-    # If the caller didn't hand us a trace, still create one internally for logs.
-    own_trace = trace is None
-    t = trace if trace is not None else ChainTrace(url=paper_url)
-    # If the caller gave us a trace whose url differs (url_processor resolved the
-    # redirect), update it to match the final URL we actually extracted against.
-    if not own_trace and t.url != paper_url:
-        t.url = paper_url
-
-    return resolve(paper_url, trace=t)
+    out: List[Tuple[Optional[PaperMetadata], ChainTrace]] = []
+    for url in paper_urls:
+        trace = ChainTrace(url=url)
+        meta = resolve(url, trace=trace)
+        out.append((meta, trace))
+    return out
 
 
 def process_message_with_trace(text: str) -> Tuple[Optional[PaperMetadata], ChainTrace]:
-    """Convenience: return `(metadata, trace)` in one call.
+    """Legacy single-paper convenience.
 
-    Useful for `bot.run_bot(mode='dryrun')` where the trace must be surfaced
-    alongside the metadata.
+    Kept so existing callers (and the synthetic-preview HTML generator) don't
+    break. For multi-paper handling, call `process_message` directly.
     """
-    paper_url = get_first_paper_url(text) or ""
-    trace = ChainTrace(url=paper_url)
-    if not paper_url:
-        return None, trace
-    meta = resolve(paper_url, trace=trace)
-    return meta, trace
+    results = process_message(text)
+    if not results:
+        return None, ChainTrace(url="")
+    return results[0]

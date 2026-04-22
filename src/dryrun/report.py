@@ -18,7 +18,7 @@ from ..diagnostics import ChainTrace
 from ..formatters.html_formatter import render_card, render_page, render_upgrades
 from ..slack_client import fetch_recent_messages, get_client, should_process_message
 from ..upgrades import UpgradeChecker
-from ..url_processor import process_message_with_trace
+from ..url_processor import process_message
 from ..utils.config_loader import (
     get_config,
     get_initial_lookback_hours,
@@ -92,25 +92,54 @@ def run_dry_run(
             skipped += 1
             continue
 
-        meta, trace = process_message_with_trace(text)
-        if meta is not None and meta.is_valid():
-            would_post += 1
-            candidates += 1
-            print(_table_row(ts, text[:60], trace.producing_step or '?', True, meta.title))
-        else:
-            candidates += 1 if trace.url else 0
+        results = process_message(text)
+        if not results:
             skipped += 1
-            print(_table_row(ts, text[:60], 'no-paper' if not trace.url else 'resolve-fail', False))
+            print(_table_row(ts, text[:60], 'no-paper', False))
+            cards_html_parts.append(render_card(
+                message_ts=ts,
+                message_permalink=_safe_permalink(slack, channel_id, ts),
+                parent_text_preview=text[:260],
+                meta=None,
+                trace=ChainTrace(url=''),
+                would_post=False,
+                skip_reason='no paper URL',
+            ))
+            continue
 
-        cards_html_parts.append(render_card(
-            message_ts=ts,
-            message_permalink=_safe_permalink(slack, channel_id, ts),
-            parent_text_preview=text[:260],
-            meta=meta,
-            trace=trace,
-            would_post=bool(meta and meta.is_valid()),
-            skip_reason=(None if (meta and meta.is_valid()) else ('no paper URL' if not trace.url else 'all resolvers missed')),
-        ))
+        permalink = _safe_permalink(slack, channel_id, ts)
+        # Multi-paper posts get one card per paper, preserving source order.
+        # Each card shares the ts/parent preview so the grouping is visible.
+        for i, (meta, trace) in enumerate(results, start=1):
+            candidates += 1
+            parent_preview = text[:260]
+            if len(results) > 1:
+                parent_preview = f"[paper {i}/{len(results)}] " + parent_preview
+            if meta is not None and meta.is_valid():
+                would_post += 1
+                print(_table_row(
+                    ts if i == 1 else ' ' * len(ts),
+                    parent_preview[:60] if i == 1 else f'   ↳ paper {i}/{len(results)}',
+                    trace.producing_step or '?', True, meta.title,
+                ))
+                cards_html_parts.append(render_card(
+                    message_ts=ts, message_permalink=permalink,
+                    parent_text_preview=parent_preview,
+                    meta=meta, trace=trace, would_post=True,
+                ))
+            else:
+                skipped += 1
+                print(_table_row(
+                    ts if i == 1 else ' ' * len(ts),
+                    parent_preview[:60] if i == 1 else f'   ↳ paper {i}/{len(results)}',
+                    'resolve-fail', False,
+                ))
+                cards_html_parts.append(render_card(
+                    message_ts=ts, message_permalink=permalink,
+                    parent_text_preview=parent_preview,
+                    meta=meta, trace=trace, would_post=False,
+                    skip_reason='all resolvers missed',
+                ))
 
     out_dir = get_project_root() / cfg.get('dryrun', {}).get('output_dir', 'dry_runs')
     out_dir.mkdir(parents=True, exist_ok=True)

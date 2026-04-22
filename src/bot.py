@@ -12,15 +12,17 @@ from datetime import datetime
 from typing import Optional
 
 from .diagnostics import ChainTrace
+from .formatters.multipaper_renderer import render_batch
 from .slack_client import (
     fetch_recent_messages,
+    post_paper_batch_response,
     post_paper_response,
     should_process_message,
     test_connection,
 )
 from .state import StateManager
 from .upgrades import UpgradeChecker
-from .url_processor import process_message_with_trace
+from .url_processor import process_message
 from .utils.config_loader import (
     get_config,
     get_log_backup_count,
@@ -65,6 +67,9 @@ def run_bot() -> int:
     messages_sorted = sorted(messages, key=lambda m: float(m.get('ts', 0)))
     channel_id = get_slack_channel_id()
 
+    # Config for multi-paper handling.
+    cfg = get_config()
+
     # One upgrade check per run (cheap — cached 24h). Result threaded into each trace.
     upgrades = _check_upgrades_non_fatal()
 
@@ -88,17 +93,54 @@ def run_bot() -> int:
         text = message.get('text', '')
         logger.debug(f'Processing message {ts}: {text[:50]}...')
 
-        trace = ChainTrace(url='')
-        trace.upgrades_available = upgrades
-        metadata, trace = process_message_with_trace(text)
-        # process_message_with_trace returns a fresh trace — re-attach upgrades.
-        trace.upgrades_available = upgrades
+        results = process_message(text)
+        if not results:
+            state.mark_processed(ts)
+            continue
 
-        if metadata and metadata.is_valid():
-            papers_found += 1
-            logger.info(f'Found paper: {metadata.title}')
-            if post_paper_response(channel_id, ts, metadata, trace=trace):
+        # Re-attach upgrade nudges to every trace in the batch so diagnostics
+        # stay consistent across multi-paper posts.
+        for _, t in results:
+            t.upgrades_available = upgrades
+
+        # Keep only valid (resolved) papers. Unresolved ones are logged but
+        # don't produce a Slack reply — same behavior as today's single-paper
+        # path.
+        valid = [(m, t) for m, t in results if m and m.is_valid()]
+        papers_found += len(valid)
+        for m, _ in valid:
+            logger.info(f'Found paper: {m.title}')
+
+        if not valid:
+            state.mark_processed(ts)
+            continue
+
+        slack_cfg = cfg.get('slack', {}) or {}
+        cap = int(slack_cfg.get('max_papers_per_post', 10))
+        layout = slack_cfg.get('multi_paper_layout', 'chunked')
+        cards_per_reply = int(slack_cfg.get('chunked_cards_per_reply', 4))
+
+        if len(valid) == 1:
+            # Single-paper post: preserve today's exact rendering. Spare the
+            # reader the "1 of 1" banners.
+            m, t = valid[0]
+            if post_paper_response(channel_id, ts, m, trace=t):
                 papers_posted += 1
+        else:
+            # Multi-paper post: apply cap, render batch, post serially.
+            batch = valid[:cap]
+            skipped = [t.url for _, t in valid[cap:]]
+            outgoing = render_batch(
+                batch, layout=layout, skipped_urls=skipped,
+                chunked_cards_per_reply=cards_per_reply,
+            )
+            posted = post_paper_batch_response(channel_id, ts, outgoing)
+            logger.info(
+                f"Multi-paper post: {len(valid)} resolved, {len(batch)} in batch, "
+                f"{len(skipped)} skipped. {posted}/{len(outgoing)} replies sent."
+            )
+            if posted:
+                papers_posted += len(batch)
 
         state.mark_processed(ts)
 

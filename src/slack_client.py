@@ -165,6 +165,51 @@ def post_paper_response(
         return False
 
 
+def post_paper_batch_response(
+    channel: str,
+    thread_ts: str,
+    outgoing_messages: list,
+) -> int:
+    """Post a pre-rendered multi-message batch into a thread, in order.
+
+    Args:
+        channel: Channel ID
+        thread_ts: Parent message timestamp (all messages thread under this)
+        outgoing_messages: list of {"blocks": [...], "text": "..."} produced
+            by `src.formatters.multipaper_renderer.render_batch`.
+
+    Returns the number of messages successfully posted. The caller decides
+    whether a partial post constitutes success.
+
+    Order is preserved by awaiting each `chat.postMessage` serially — Slack
+    assigns the timestamp at write time, so a strict write order yields a
+    strict display order in the thread.
+    """
+    logger = get_logger()
+    client = get_client()
+    posted = 0
+
+    for idx, out in enumerate(outgoing_messages, start=1):
+        kwargs = {
+            'channel': channel,
+            'blocks': out['blocks'],
+            'text': out.get('text') or f'Paper batch {idx}/{len(outgoing_messages)}',
+        }
+        if should_reply_in_thread():
+            kwargs['thread_ts'] = thread_ts
+        try:
+            client.chat_postMessage(**kwargs)
+            posted += 1
+        except SlackApiError as e:
+            logger.error(
+                f"Error posting batch message {idx}/{len(outgoing_messages)}: "
+                f"{e.response.get('error') if hasattr(e, 'response') else e}"
+            )
+            # Don't abort the rest of the batch — a single 429 shouldn't drop
+            # 9 other papers. Slack's SDK already handles basic retry.
+    return posted
+
+
 def get_bot_user_id() -> Optional[str]:
     """
     Get the bot's own user ID.

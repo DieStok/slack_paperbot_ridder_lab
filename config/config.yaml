@@ -8,6 +8,20 @@ slack:
   # Ignore messages older than this (days). Set 0 or remove to disable the cap.
   max_message_age_days: 180
 
+  # Multi-paper-post handling (plan 2026-04-22-feat-code-data-link-enrichment).
+  # When a single Slack message contains N supported paper URLs, the bot resolves
+  # up to `max_papers_per_post` of them (in source-text order) and renders them
+  # using the layout below. URLs beyond the cap get a "+N skipped" note in the
+  # final reply of the batch.
+  #   chunked   — full per-paper cards, batched ≤ `chunked_cards_per_reply`
+  #               cards per threaded reply. 10 papers @ 4 per reply → 3 replies.
+  #   compact   — one reply with 1–2 blocks per paper (title + optional Code & Data
+  #               line; no abstract, no APA citation). 1 notification; terser.
+  #   per_paper — one threaded reply per paper (most notifications, simplest).
+  multi_paper_layout: "chunked"
+  max_papers_per_post: 10
+  chunked_cards_per_reply: 4
+
 # Supported publisher domains (URLs NOT in this list still reach the locator chain —
 # this is used by url_processor for the quick "is this a paper URL?" check)
 publishers:
