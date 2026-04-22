@@ -49,10 +49,13 @@ def format_as_blocks(
             authors_text = f"{authors_text} ({year})"
         blocks.append(create_section(f"👥 {authors_text}"))
     
-    # Abstract
+    # Abstract — never truncate. Split long abstracts across multiple section
+    # blocks so Slack doesn't collapse them behind a "Show more" button.
+    # Per Slack's UI heuristics, sections under ~900 chars render in full;
+    # anything longer gets a disclosure affordance. We split on paragraph
+    # boundaries first, then on sentence boundaries, to keep readability.
     if metadata.abstract:
-        abstract = truncate_text(metadata.abstract, max_length=500)
-        blocks.append(create_section(f"📝 _{abstract}_"))
+        blocks.extend(_format_abstract_blocks(metadata.abstract))
     
     # Links section
     links = build_links_section(metadata)
@@ -81,6 +84,99 @@ def format_as_blocks(
         blocks.append(create_context(diag_elems))
 
     return blocks
+
+
+def _format_abstract_blocks(abstract: str) -> List[Dict[str, Any]]:
+    """Split an abstract into one-or-more section blocks, each short enough
+    that Slack renders it in full (no "Show more" disclosure).
+
+    First block carries the 📝 emoji; continuation blocks don't. Content is
+    wrapped in mrkdwn italics (`_ … _`). Chunks are cut on paragraph breaks
+    first, then sentence boundaries, never mid-word.
+
+    Slack's section-text hard limit is 3000 chars. The soft "Show more"
+    threshold is lower and UI-dependent; staying under ~900 chars per chunk
+    empirically avoids the collapse.
+    """
+    CHUNK_SOFT = 850          # keep rendered text below this per block
+    CHUNK_HARD = 2900         # never exceed this per block (Slack limit 3000)
+
+    text = abstract.strip()
+    if not text:
+        return []
+
+    chunks = _chunk_for_slack(text, CHUNK_SOFT, CHUNK_HARD)
+    out: List[Dict[str, Any]] = []
+    for i, chunk in enumerate(chunks):
+        prefix = "📝 _" if i == 0 else "_"
+        out.append(create_section(f"{prefix}{chunk}_"))
+    return out
+
+
+def _chunk_for_slack(text: str, soft: int, hard: int) -> List[str]:
+    """Break `text` into chunks each <= `hard` chars, preferring boundaries
+    in this priority: paragraph (double newline) → sentence → word."""
+    if len(text) <= soft:
+        return [text]
+
+    # Try paragraph splits first.
+    paragraphs = [p.strip() for p in text.split('\n\n') if p.strip()]
+    if len(paragraphs) > 1:
+        out: List[str] = []
+        buf = ''
+        for p in paragraphs:
+            candidate = (buf + '\n\n' + p).strip() if buf else p
+            if len(candidate) <= soft:
+                buf = candidate
+            else:
+                if buf:
+                    out.append(buf)
+                # If a single paragraph is still too long, sentence-split it.
+                if len(p) > hard:
+                    out.extend(_sentence_chunks(p, soft, hard))
+                    buf = ''
+                else:
+                    buf = p
+        if buf:
+            out.append(buf)
+        return out
+
+    # One-paragraph path: sentence-split.
+    return _sentence_chunks(text, soft, hard)
+
+
+def _sentence_chunks(text: str, soft: int, hard: int) -> List[str]:
+    import re as _re
+    sentences = _re.split(r'(?<=[\.\!\?])\s+', text)
+    out: List[str] = []
+    buf = ''
+    for s in sentences:
+        candidate = (buf + ' ' + s).strip() if buf else s
+        if len(candidate) <= soft:
+            buf = candidate
+        else:
+            if buf:
+                out.append(buf)
+            if len(s) > hard:
+                # Extreme case: sentence > hard limit. Fall back to word-split.
+                words = s.split()
+                buf = ''
+                for w in words:
+                    candidate = (buf + ' ' + w).strip() if buf else w
+                    if len(candidate) <= soft:
+                        buf = candidate
+                    else:
+                        if buf:
+                            out.append(buf)
+                        buf = w
+                if buf:
+                    out.append(buf)
+                    buf = ''
+            else:
+                buf = s
+    if buf:
+        out.append(buf)
+    return out
 
 
 def _format_code_data_section(metadata: PaperMetadata) -> List[Dict[str, Any]]:
