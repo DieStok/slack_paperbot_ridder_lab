@@ -126,8 +126,8 @@ Optionally also tighten `ArxivResolver.resolve` to log at WARN when `<published>
 
 ### Render bugs
 - [ ] When `metadata.publisher` is empty, the `• *Paper:* …` bullet either shows the URL's domain or is omitted — never `View on ` with a trailing space.
-- [ ] The APA citation for `arxiv.org/abs/2604.11307` renders `(2026).`, never `(n.d.).`, regardless of which resolver path populated the metadata.
-- [ ] `meta.arxiv_id` is populated whenever `meta.url` matches the arXiv locator regex, even when the arxiv API path failed.
+- [x] The APA citation for `arxiv.org/abs/2604.11307` renders `(2026).`, never `(n.d.).`, regardless of which resolver path populated the metadata.
+- [x] `meta.arxiv_id` is populated whenever `meta.url` matches the arXiv locator regex, even when the arxiv API path failed.
 
 ### Tests
 - [ ] New unit test `tests/unit/test_url_normalize.py` covering bioRxiv + medRxiv + arXiv + pass-through cases.

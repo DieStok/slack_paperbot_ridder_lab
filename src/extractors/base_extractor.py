@@ -15,6 +15,7 @@ Two kinds of abstractions live here:
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Optional, List, Dict
@@ -24,6 +25,14 @@ from ..models.paper_metadata import PaperMetadata
 from ..diagnostics import ChainTrace
 from ..utils.http_client import fetch_url
 from ..utils.logger import get_logger
+
+
+# Mirrors src/extractors/locators/arxiv_locator.py::_ARXIV_RE. Kept local to
+# avoid a circular import (locators import from this module).
+_ARXIV_ID_IN_URL_RE = re.compile(
+    r'arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,6})(?:v\d+)?',
+    re.I,
+)
 
 
 # =============================================================================
@@ -207,7 +216,7 @@ class DoiResolverExtractor:
                     pass
 
         if meta and meta.is_valid():
-            return meta
+            return self._finalize(meta, url)
 
         # --- Step 6: legacy HTML (flag-gated) ---
         legacy_pub = self._pick_legacy_publisher(url)
@@ -226,7 +235,7 @@ class DoiResolverExtractor:
                         h.outcome = 'hit'
                         h.detail = candidate.title[:80]
                         trace.producing_step = f"legacy_html:{legacy_pub}"
-                        return candidate
+                        return self._finalize(candidate, url)
                     h.outcome = 'miss'
 
         # --- Step 7-8: crawl4ai + LLM fallback chain ---
@@ -246,10 +255,12 @@ class DoiResolverExtractor:
                     h.detail = candidate.title[:80]
                     if trace.producing_step is None:
                         trace.producing_step = name
-                    return candidate
+                    return self._finalize(candidate, url)
                 h.outcome = 'miss'
 
-        return meta if (meta and meta.is_valid()) else None
+        if meta and meta.is_valid():
+            return self._finalize(meta, url)
+        return None
 
     # ------------------------------------------------------------------ #
     # Internals
@@ -273,6 +284,22 @@ class DoiResolverExtractor:
                     return ident
                 h.outcome = 'miss'
         return None
+
+    @staticmethod
+    def _finalize(meta: PaperMetadata, source_url: str) -> PaperMetadata:
+        """Last-pass guarantees applied to every resolved PaperMetadata.
+
+        Currently: backstop ``arxiv_id`` from the source URL when a resolver
+        produced metadata without it (e.g. the LLM fallback path, or a future
+        resolver that doesn't know arXiv). Lets ``extract_year`` derive the
+        citation year from the arXiv ID's yymm prefix, fixing ``(n.d.)``
+        citations on arXiv papers.
+        """
+        if not meta.arxiv_id and source_url:
+            m = _ARXIV_ID_IN_URL_RE.search(source_url)
+            if m:
+                meta.arxiv_id = m.group(1)
+        return meta
 
     def _pick_legacy_publisher(self, url: str) -> Optional[str]:
         """Map URL to the publisher name we'd use for the legacy fallback dict."""
