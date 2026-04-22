@@ -1,130 +1,100 @@
 # Slack Paper Bot
 
-A Slack bot that detects academic paper links and replies with formatted metadata (title, authors, abstract, APA citation).
+Slack bot that detects academic paper links in a channel and posts threaded replies with structured metadata (title, authors, abstract, DOI, APA citation, optional 🔧 Code & Data links, optional diagnostics footer). Runs on a cron.
 
-## Architecture
-
-```
-slack-paper-bot/
-├── config/
-│   ├── config.yaml      # Publishers, timeouts, logging settings
-│   └── .env             # SLACK_BOT_TOKEN, SLACK_CHANNEL_ID
-├── src/
-│   ├── bot.py           # Main orchestrator & entry point
-│   ├── slack_client.py  # Slack API (fetch messages, post replies)
-│   ├── url_processor.py # URL extraction & routing to extractors
-│   ├── state.py         # Deduplication (tracks processed messages)
-│   ├── extractors/      # Publisher-specific metadata extraction
-│   │   ├── base_extractor.py    # Abstract base (template method)
-│   │   ├── arxiv_extractor.py   # ArXiv
-│   │   └── biorxiv_extractor.py # BioRxiv & MedRxiv
-│   ├── formatters/
-│   │   ├── slack_formatter.py   # Block Kit formatting
-│   │   └── citation_formatter.py # APA 7th edition citations
-│   ├── models/
-│   │   └── paper_metadata.py    # PaperMetadata dataclass
-│   └── utils/
-│       ├── config_loader.py     # YAML + env var loading
-│       ├── http_client.py       # HTTP with retries
-│       └── logger.py            # Rotating file logger
-├── data/                # processed_messages.json (state)
-├── logs/                # paper_bot.log
-└── run.py               # Cron entry point
-```
-
-## Execution Flow
+## Architecture at a glance
 
 ```
-run.py → bot.main() → run_bot():
-  1. Test Slack connection
-  2. Load state (processed messages)
-  3. Fetch recent messages from channel
-  4. For each unprocessed message:
-     - Extract URLs from text
-     - Filter out code/blog platforms
-     - Follow redirects
-     - Match to supported publisher
-     - Extract metadata (title, authors, abstract, DOI)
-     - Format as Slack Block Kit + APA citation
-     - Post threaded reply
-     - Mark message as processed
-  5. Save state for next run
+Slack message → url_processor → extractors.resolve(url) → Slack reply
+                                         │
+  Locator (URL → DOI or arXiv ID) → Resolver(s) → Enricher(s) → [legacy HTML] → crawl4ai+LLM
+      Nature/Cell/SD/Science/OUP/         CrossRef  NCBI      (flag-gated;   (sbatch-booted
+      bioRxiv/arXiv/GenericDoi            OpenAlex  EuroPMC    default off)   Ollama on HPC)
+                                          arXivAPI
 ```
 
-## Key Components
+Multi-paper posts → one threaded reply per paper (default `chunked` layout, 4 cards/reply, cap 10).
 
-| Component | Purpose |
-|-----------|---------|
-| `bot.py` | Orchestrates the full pipeline |
-| `slack_client.py` | Slack API wrapper (fetch/post) |
-| `url_processor.py` | URL extraction, redirect following, publisher routing |
-| `extractors/` | BeautifulSoup-based metadata extraction per publisher |
-| `formatters/` | Block Kit + APA citation generation |
-| `state.py` | JSON-based deduplication (keeps last 10k messages) |
+Code & Data enricher runs on every resolved paper (toggle `extractors.code_data_links.enabled`): scans Europe PMC fulltext → arXiv ar5iv → crawl4ai-artifact for GitHub/GitLab/Bitbucket/Codeberg/HuggingFace/Zenodo/figshare/Dryad/OSF/Synapse URLs; HEAD-validates with 30-day diskcache; labels them via heuristic first, LLM (Qwen3.6 on Ollama) as fallback.
 
-## Supported Publishers
+Diagnostics (`diagnostic_output: true` in config): every Slack reply carries a compact context footer with `resolved-via`, timings, optional LLM tokens/GPU/VRAM, hard errors, dependency-upgrade nudges. Dry-run mode writes a full HTML report under `dry_runs/`.
 
-- arxiv.org
-- biorxiv.org
-- medrxiv.org
+## Key files
 
-## Configuration
-
-**Environment variables** (in `config/.env`):
-```bash
-SLACK_BOT_TOKEN=xoxb-...
-SLACK_CHANNEL_ID=C...
-```
-
-**YAML config** (`config/config.yaml`):
-- `slack.reply_in_thread`: Post as thread reply (default: true)
-- `slack.initial_lookback_hours`: Hours to look back on first run (default: 24)
-- `slack.max_message_age_days`: Skip messages older than this (default: 180)
-- `publishers.code_platforms`: URLs to skip (GitHub, GitLab, etc.)
-- `publishers.blogs`: URLs to skip (Medium, Substack, etc.)
-
-## Adding a New Publisher
-
-1. Create `src/extractors/newpub_extractor.py`:
-   ```python
-   from .base_extractor import BaseExtractor
-
-   class NewpubExtractor(BaseExtractor):
-       publisher_name = "newpub"
-
-       def _extract_from_soup(self, soup, url):
-           # Extract metadata using BeautifulSoup
-           return PaperMetadata(...)
-   ```
-
-2. Register in `src/extractors/__init__.py`:
-   ```python
-   EXTRACTORS['newpub'] = NewpubExtractor
-   DOMAIN_MAP['newpub.com'] = 'newpub'
-   ```
+| Where | What |
+|---|---|
+| `src/bot.py` | `run_bot` + `main_dry_run`; orchestrates messages → enforces cap → dispatches layout |
+| `src/url_processor.py` | `get_all_paper_urls` (order-preserving), `process_message` |
+| `src/extractors/__init__.py` | Wires the DOI-first chain; `_build_code_data_enricher` |
+| `src/extractors/base_extractor.py` | `Locator` / `Resolver` / `AbstractEnricher` / `DoiResolverExtractor` |
+| `src/extractors/locators/`, `resolvers/` | Per-publisher / per-identifier modules |
+| `src/enrichers/` | Code & Data — patterns, validator, heuristic + LLM labelers, sources |
+| `src/fallback/` | crawl4ai fetcher + LLM metadata extractor |
+| `src/llm/` | Reusable Ollama client + sbatch runner + Pydantic schemas |
+| `src/formatters/` | `slack_formatter` (Block Kit), `html_formatter` (dry-run), `multipaper_renderer` (chunked/compact/per_paper) |
+| `src/diagnostics.py` | `ChainTrace`, `StepTiming`, `UpgradeAvailable` |
+| `config/config.yaml` | Single source of truth. Comments describe each knob. |
 
 ## Running
 
 ```bash
-# Normal run (cron)
-python run.py
+uv venv                                # once
+uv pip install -e '.[dev]'             # core + test tools
+uv pip install -e '.[fallback]'        # optional: crawl4ai + ollama + pydantic
 
-# Process all messages regardless of age
-python run.py --all-messages
+# first-run Playwright (Phase 2 only; ~230 MB into browsers/)
+PLAYWRIGHT_BROWSERS_PATH="$(pwd)/browsers" uv run playwright install chromium
+
+uv run run.py --dry-run --lookback-hours 48   # preview; never posts
+uv run run.py                                  # live cron entry
+uv run run.py --all-messages                   # ignore max_message_age_days
+
+./set_cron_job.sh --minutes 10                 # install cron entry
+./set_cron_job.sh --remove                     # remove it
 ```
 
-## Development
+## Testing
 
 ```bash
-# Install dependencies
-pip install -e .
-
-# Dry run testing (see notebooks/dry_run.ipynb)
-jupyter notebook notebooks/dry_run.ipynb
+uv run pytest                      # offline (skips @live + @live_gpu)
+uv run pytest -m live              # hits CrossRef/NCBI/OpenAlex/EuropePMC/arXiv
+uv run pytest -m live_gpu          # requires a warm Ollama endpoint
 ```
 
-## Design Patterns
+## Secrets + env vars (`config/.env`, gitignored)
 
-- **Factory**: Extractor registry maps domains → extractor classes
-- **Template Method**: `BaseExtractor.extract()` defines flow, subclasses implement `_extract_from_soup()`
-- **Singleton**: Cached Slack client and logger instances
+```
+SLACK_BOT_TOKEN=xoxb-…
+SLACK_CHANNEL_ID=C…
+CONTACT_MAILTO=you@example.org     # polite-pool UA for CrossRef/NCBI/OpenAlex
+NCBI_API_KEY=…                     # optional; lifts 3→10 rps
+```
+
+`config/config.yaml` stores a `CONTACT_MAILTO` placeholder only — the env var wins at runtime.
+
+## Adding a new publisher
+
+Usually ≤30 LOC:
+
+1. `src/extractors/locators/<name>_locator.py`: subclass `Locator`, set `publisher_name` + `domain_patterns`, implement `locate(url) -> ResolvedIdentifier | None`.
+2. Register in `src/extractors/__init__.py::_build_extractor()` and add to `tests/unit/test_locators.py` + `tests/integration/test_end_to_end.py`.
+
+No resolver work needed — CrossRef / NCBI / OpenAlex / Europe PMC already handle every CrossRef-registered DOI.
+
+## Conventions
+
+- `main` is the working branch; no PR flow (single-contributor project).
+- uv-managed venv at `.venv/` (`uv.lock` committed).
+- Incremental commits, conventional messages, no force-push.
+- `NEVER` write personal data (emails, API keys) into committed files — use env vars.
+- Match existing patterns before inventing new ones; the DOI-first chain is the load-bearing abstraction.
+
+## Design history
+
+- **Plans** — `docs/plans/` (living design docs).
+- **Brainstorms** — `docs/brainstorms/` (WHAT-to-build).
+- **Research** — `docs/research/<topic>/` (verbatim deepen-plan agent outputs).
+- **References** — `docs/references/` (API cheatsheets, e.g. PubMed E-utilities).
+- **Shipped plans are marked `status: completed` in their frontmatter.**
+
+The DOI-first chain + Code & Data enrichment + multi-paper posts are all described end-to-end in the two 2026-04-22 plans under `docs/plans/`.

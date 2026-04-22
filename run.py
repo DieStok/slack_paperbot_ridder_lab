@@ -32,7 +32,9 @@ def _parse_argv() -> argparse.Namespace:
     p.add_argument('--dry-run', action='store_true',
                    help='Scan and resolve papers, but never post or update state; write HTML artifact.')
     p.add_argument('--lookback-hours', type=int, default=None,
-                   help='Override initial_lookback_hours (dry-run only for now).')
+                   help='Override the fetch window (hours). In live mode this temporarily ignores '
+                        'state.last_oldest_ts so you can post for a wider backlog on one run; '
+                        'dedup via state.processed_messages still prevents double-posting.')
     p.add_argument('--open', action='store_true',
                    help='Open dry-run HTML artifact in a browser when it finishes (dry-run only).')
     return p.parse_args()
@@ -42,6 +44,10 @@ def main():
     args = _parse_argv()
     if args.all_messages:
         os.environ['PROCESS_ALL_MESSAGES'] = 'true'
+    if args.lookback_hours is not None:
+        # Consumed by bot.run_bot + dryrun.report when the arg isn't passed
+        # through explicitly. Env var is the simplest thread-through.
+        os.environ['LOOKBACK_HOURS_OVERRIDE'] = str(args.lookback_hours)
 
     if args.dry_run:
         from src.bot import main_dry_run

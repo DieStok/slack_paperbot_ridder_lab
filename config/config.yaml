@@ -6,7 +6,7 @@ slack:
   reply_in_thread: true
   initial_lookback_hours: 24
   # Ignore messages older than this (days). Set 0 or remove to disable the cap.
-  max_message_age_days: 180
+  max_message_age_days: 10
 
   # Multi-paper-post handling (plan 2026-04-22-feat-code-data-link-enrichment).
   # When a single Slack message contains N supported paper URLs, the bot resolves
@@ -210,9 +210,9 @@ fallback:
       account: "compgen"
       partition: "gpu"
       gpus_per_node: 1
-      cpus_per_task: 8
+      cpus_per_task: 4
       mem: "128G"             # host RAM; SLURM GRES request is what controls VRAM
-      time: "04:00:00"
+      time: "00:45:00"
       # SLURM GRES spec — explicitly request a large-VRAM GPU for :q6 + 128k.
       # Inspect available SKUs on this cluster with `sinfo -o "%G %P %N"`.
       # Known SKUs on the De Ridder HPC (2026):

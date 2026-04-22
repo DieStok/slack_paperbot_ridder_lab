@@ -7,8 +7,9 @@ Entry points:
 
 from __future__ import annotations
 
+import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from .diagnostics import ChainTrace
@@ -52,7 +53,24 @@ def run_bot() -> int:
 
     state = StateManager()
 
-    oldest_ts = state.get_oldest_ts()
+    # One-shot override: `run.py --lookback-hours N` widens the fetch window.
+    # Dedup via state.processed_messages still blocks double-posting.
+    lookback_override_s = os.getenv('LOOKBACK_HOURS_OVERRIDE')
+    if lookback_override_s:
+        try:
+            hours = int(lookback_override_s)
+            oldest_ts = str((datetime.utcnow() - timedelta(hours=hours)).timestamp())
+            logger.info(
+                f'Live run with --lookback-hours={hours} override '
+                f'(state.last_oldest_ts ignored for this run; '
+                f'already-processed messages still skipped via dedup)'
+            )
+        except ValueError:
+            logger.warning(f'Invalid LOOKBACK_HOURS_OVERRIDE={lookback_override_s!r}; ignoring')
+            oldest_ts = state.get_oldest_ts()
+    else:
+        oldest_ts = state.get_oldest_ts()
+
     if oldest_ts:
         logger.info(f'Fetching messages newer than ts={oldest_ts}')
     else:
