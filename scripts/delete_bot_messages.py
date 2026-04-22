@@ -292,6 +292,12 @@ def _delete_one(client, channel_id: str, ts: str) -> bool:
 
 
 def _clear_state(parent_ts_set: Set[str]) -> int:
+    """Remove matching parent_ts entries from the state file so the next
+    cron fire re-processes them. Handles both the new dict shape
+    (``{"messages": {ts: {...}}}``) and the pre-2026-04-22 list shape
+    (``{"processed_messages": [ts, ...]}``) for forward-compat during
+    deploy transitions.
+    """
     path = Path(get_state_file())
     if not path.exists():
         return 0
@@ -299,10 +305,24 @@ def _clear_state(parent_ts_set: Set[str]) -> int:
         state = json.loads(path.read_text())
     except (json.JSONDecodeError, OSError):
         return 0
-    before = set(state.get('processed_messages', []))
-    kept = [t for t in before if t not in parent_ts_set]
-    removed = len(before) - len(kept)
-    state['processed_messages'] = kept
+
+    removed = 0
+
+    # New dict shape
+    msgs = state.get('messages')
+    if isinstance(msgs, dict):
+        for ts in list(msgs.keys()):
+            if ts in parent_ts_set:
+                msgs.pop(ts)
+                removed += 1
+
+    # Legacy list shape (pre-refactor)
+    old_list = state.get('processed_messages')
+    if isinstance(old_list, list):
+        kept = [t for t in old_list if t not in parent_ts_set]
+        removed += (len(old_list) - len(kept))
+        state['processed_messages'] = kept
+
     path.write_text(json.dumps(state, indent=2))
     return removed
 
