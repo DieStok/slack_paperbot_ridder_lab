@@ -106,6 +106,12 @@ details summary { cursor: pointer; outline: none; }
 .summary-grid .stat .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
 .upgrade { font-size: 12px; background: #2a2437; border: 1px solid #3a3254; color: #c9bdfa; padding: 6px 10px; border-radius: 4px; margin-bottom: 6px; }
 .upgrade code { background: #1a1628; padding: 1px 4px; border-radius: 3px; }
+.code-data { background: #161a22; border: 1px solid #222833; border-radius: 6px; padding: 10px 14px; margin: 10px 0; font-size: 13px; }
+.code-data-head { color: var(--fg); font-weight: 600; margin-bottom: 4px; }
+.code-data-section { margin: 4px 0 0 0; }
+.code-data-section ul { margin: 4px 0 0 20px; padding: 0; }
+.code-data-section li { margin: 2px 0; }
+.code-data-section a { color: var(--accent); text-decoration: none; word-break: break-all; }
 pre.raw { background: #11141a; padding: 10px; border-radius: 4px; overflow-x: auto; font-size: 11px; color: #a1a8b2; }
 """
 
@@ -210,13 +216,48 @@ def _render_metadata_block(meta: PaperMetadata) -> str:
 
     citation = format_apa_citation(meta) if meta.is_valid() else ''
 
+    # Code & Data mirror — renders when external_links is non-empty
+    code_data_html = _format_code_data_html(meta)
+
     return f'''
   <div class="title">{html.escape(meta.title or "(no title)")}</div>
   <div class="authors">{html.escape(authors_short)}{date_str}{pub_str}</div>
   <div class="abstract">{html.escape(meta.abstract or "(no abstract)")}</div>
   <div class="links">{"".join(links_html_parts)}</div>
+  {code_data_html}
   <div class="citation">{html.escape(citation)}</div>
 '''
+
+
+def _format_code_data_html(meta: PaperMetadata) -> str:
+    """HTML mirror of the Slack Code & Data section."""
+    links = getattr(meta, 'external_links', []) or []
+    if not links:
+        return ''
+    code = [l for l in links if l.kind == 'code']
+    data = [l for l in links if l.kind == 'data']
+    parts: list[str] = [
+        '<div class="code-data"><div class="code-data-head">🔧 Code &amp; Data</div>'
+    ]
+    if code:
+        parts.append('<div class="code-data-section"><b>Code:</b><ul>')
+        for l in code:
+            parts.append(
+                f'<li><a href="{html.escape(l.url)}" target="_blank">{html.escape(l.url)}</a>'
+                f'  <span style="color:var(--muted); font-size:11px">({html.escape(l.platform)})</span></li>'
+            )
+        parts.append('</ul></div>')
+    if data:
+        parts.append('<div class="code-data-section"><b>Data:</b><ul>')
+        for l in data:
+            lbl = f' &mdash; {html.escape(l.label)}' if l.label else ''
+            parts.append(
+                f'<li><a href="{html.escape(l.url)}" target="_blank">{html.escape(l.url)}</a>{lbl}'
+                f'  <span style="color:var(--muted); font-size:11px">({html.escape(l.platform)})</span></li>'
+            )
+        parts.append('</ul></div>')
+    parts.append('</div>')
+    return ''.join(parts)
 
 
 def render_page(

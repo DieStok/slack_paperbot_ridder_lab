@@ -185,6 +185,11 @@ class DoiResolverExtractor:
             for enricher in self._enrichers:
                 if meta is None:
                     break
+                # Some enrichers (notably CodeDataEnricher) want per-tier
+                # timings in the trace. AbstractEnricher's public signature
+                # only takes `meta`, so we stash the trace on the metadata
+                # object for the call and strip it after.
+                setattr(meta, '_code_data_trace', trace)
                 with trace.time_step(f"enrich:{enricher.name}") as h:
                     try:
                         changed = enricher.enrich(meta)
@@ -195,6 +200,11 @@ class DoiResolverExtractor:
                         trace.errors.append(f"enrich:{enricher.name}: {str(e)[:160]}")
                         continue
                     h.outcome = 'hit' if changed else 'skip'
+                # Don't leak the trace attr onto the PaperMetadata we return.
+                try:
+                    delattr(meta, '_code_data_trace')
+                except AttributeError:
+                    pass
 
         if meta and meta.is_valid():
             return meta

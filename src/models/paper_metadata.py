@@ -5,6 +5,22 @@ from typing import Optional, List
 
 
 @dataclass
+class ExternalLink:
+    """One code or data URL found in a paper's full-text or page.
+
+    Populated by `src.enrichers.code_data_enricher.CodeDataEnricher` when the
+    `extractors.code_data_links` config block is enabled. Rendered by
+    `src.formatters.slack_formatter` as a dedicated `🔧 Code & Data` section
+    and by `src.formatters.html_formatter` as a mirror in dry-run cards.
+    """
+
+    kind: str                      # 'code' | 'data'
+    platform: str                  # 'github' | 'gitlab' | 'zenodo' | 'huggingface' | …
+    url: str                       # canonical, normalized (repo root / doi form)
+    label: Optional[str] = None    # e.g. "Pretrained checkpoints"; None for code links
+
+
+@dataclass
 class PaperMetadata:
     """
     Container for extracted paper information.
@@ -27,6 +43,7 @@ class PaperMetadata:
     publisher: str = ""
     publication_date: Optional[str] = None
     arxiv_id: Optional[str] = None
+    external_links: List[ExternalLink] = field(default_factory=list)
     
     def is_valid(self) -> bool:
         """

@@ -62,6 +62,13 @@ def format_as_blocks(
     # Divider before citation
     blocks.append(create_divider())
     
+    # Code & Data section (plan: 2026-04-22-feat-code-data-link-enrichment)
+    # Only appears when the CodeDataEnricher populated external_links.
+    code_data_blocks = _format_code_data_section(metadata)
+    if code_data_blocks:
+        blocks.append(create_divider())
+        blocks.extend(code_data_blocks)
+
     # APA Citation
     citation = format_apa_citation(metadata)
     if citation:
@@ -74,6 +81,45 @@ def format_as_blocks(
         blocks.append(create_context(diag_elems))
 
     return blocks
+
+
+def _format_code_data_section(metadata: PaperMetadata) -> List[Dict[str, Any]]:
+    """Render `🔧 Code & Data` blocks, or [] when metadata has no external_links.
+
+    Structure:
+      [section]  "🔧 *Code & Data*"
+      [section]  "*Code:* • <url1> • <url2>"         (when code links exist)
+      [section]  "*Data:* • <url> — label • <url>"    (when data links exist)
+    """
+    links = getattr(metadata, 'external_links', []) or []
+    if not links:
+        return []
+    code = [l for l in links if l.kind == 'code']
+    data = [l for l in links if l.kind == 'data']
+    blocks: List[Dict[str, Any]] = [create_section("🔧 *Code & Data*")]
+    if code:
+        bullets = '\n'.join(f"\u2022 <{l.url}|{_short_url(l.url)}>" for l in code)
+        blocks.append(create_section(f"*Code:*\n{bullets}"))
+    if data:
+        bullets = '\n'.join(_format_data_bullet(l) for l in data)
+        blocks.append(create_section(f"*Data:*\n{bullets}"))
+    return blocks
+
+
+def _format_data_bullet(link) -> str:
+    """`• <url|short> — label` when label is present; otherwise `• <url|short>`."""
+    head = f"\u2022 <{link.url}|{_short_url(link.url)}>"
+    return f"{head} \u2014 {link.label}" if link.label else head
+
+
+def _short_url(url: str) -> str:
+    """Trim scheme + leading www for compact bullets."""
+    u = url.split('://', 1)[-1]
+    if u.startswith('www.'):
+        u = u[4:]
+    if len(u) > 56:
+        u = u[:53] + '\u2026'
+    return u
 
 
 def _diagnostics_elements(trace: Optional[ChainTrace]) -> List[str]:

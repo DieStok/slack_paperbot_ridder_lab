@@ -36,6 +36,46 @@ Every step is instrumented; the dry-run mode (`run.py --dry-run`) writes an HTML
 
 ---
 
+## What the Slack reply looks like
+
+A typical reply carries title + authors + abstract + DOI/arXiv links + an
+optional **🔧 Code & Data** section when the bot finds shared code or data
+URLs in the paper's full text, and finishes with an APA citation + a
+(configurable) diagnostics footer. Example:
+
+```
+📄  Research Paper
+   ────────────────────────────────────────
+   *Multiomics and deep learning dissect regulatory syntax…*
+   👥  Vaswani, Chen, Delgado, Ekatov (+17 more) (2026)
+   📝  We introduce a framework combining single-cell multiomics with spatial…
+   🔗  • DOI: doi.org/10.1038/s41586-026-10326-9
+       • Paper: View on Nature
+
+   🔧 *Code & Data*
+   *Code:*  • github.com/org/scifoundry
+   *Data:*  • doi.org/10.5281/zenodo.13245678 — Single-cell expression matrix (100k cells)
+             • huggingface.co/org/scifoundry — Pretrained model checkpoints
+
+   📚  Citation (APA 7th)
+   ```Vaswani, A., Chen, B., Delgado, C., … (2026). Multiomics and deep… Nature, 628, 12–20.```
+
+   ⏱ Resolved via crossref · 1.8s · DOI 10.1038/s41586-026-10326-9
+   ⬆ crawl4ai 0.7.4 → 0.9.0 (PyPI)
+```
+
+### Multi-paper posts
+
+When a single Slack message carries multiple paper links (say, a "15 Papers That Changed AI" list in a thread), the bot resolves them all — in the order they appear — and renders them via one of three layouts set by `slack.multi_paper_layout`:
+
+| Layout | What you get | Best for |
+|---|---|---|
+| **`chunked`** (default) | Full-card replies, 4 cards per threaded reply. 10 papers → 3 replies. | Normal channels — all info, minimal notifications. |
+| **`compact`** | One threaded reply with a 1-line title + optional Code & Data line per paper; no abstract, no citation. | Link-dump posts you don't want to spam with. |
+| **`per_paper`** | Equivalent to today's single-paper reply, once per URL. 10 papers → 10 replies. | Quiet channels; simplest mental model. |
+
+Cap via `slack.max_papers_per_post` (default 10); anything beyond gets a `+N skipped` note naming the URLs so humans can post them individually for the full card.
+
 ## Supported publishers (out of the box)
 
 | Publisher             | Path                          | Status |

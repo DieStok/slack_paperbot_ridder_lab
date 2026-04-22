@@ -93,6 +93,65 @@ extractors:
     base_url: "http://export.arxiv.org/api/query"
     timeout_s: 15
 
+  # Code & Data link enrichment (plan 2026-04-22-feat-code-data-link-enrichment).
+  # When enabled, the bot scans each resolved paper for shared GitHub / Zenodo /
+  # HuggingFace / etc. URLs and surfaces them as a 🔧 Code & Data section in the
+  # Slack reply. Per-tier source + per-platform kill switches below.
+  code_data_links:
+    enabled: true
+    max_links_per_category: 5                     # "…and N more" after this cap
+
+    sources:
+      europepmc: true                             # biomedical open-access full-text
+      arxiv_ar5iv: true                           # arXiv ID → ar5iv.labs HTML
+      crawl4ai: true                              # last-tier; only fires when above miss
+
+    validation:
+      enabled: true
+      timeout_s: 3
+      cache_ttl_days: 30
+      cache_dir: "data/link_cache"
+
+    labeler:
+      heuristic:
+        enabled: true
+        # Tags we treat as URL labels when they precede a URL on the same line
+        # (e.g. "HuggingFace: https://…"). Extend or replace as needed.
+        label_keywords:
+          - Code
+          - Data
+          - Dataset
+          - Model
+          - Weights
+          - Repo
+          - Repository
+          - Website
+          - Project page
+          - HuggingFace
+          - GitHub
+          - GitLab
+          - Bitbucket
+          - Codeberg
+          - Zenodo
+          - Demo
+          - Checkpoints
+      llm:
+        enabled: true                             # reuses fallback.llm Ollama endpoint
+        max_links_per_call: 20
+        max_output_tokens: 1024
+
+    platforms:                                    # per-platform kill switches (default on)
+      github: true
+      gitlab: true
+      bitbucket: true
+      codeberg: true
+      zenodo: true
+      huggingface: true
+      figshare: true
+      dryad: true
+      osf: true
+      synapse: true
+
 # Fallback tier (Phase 2): crawl4ai + local LLM via Ollama on HPC
 fallback:
   crawl4ai:

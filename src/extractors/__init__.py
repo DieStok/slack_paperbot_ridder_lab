@@ -120,6 +120,14 @@ def _build_extractor() -> DoiResolverExtractor:
     # fill holes — primarily the abstract. Order = preference for abstract text.
     enrichers = [ncbi, europepmc, openalex, crossref]
 
+    # Code & Data link enricher (plan 2026-04-22-feat-code-data-link-enrichment).
+    # Config-gated via extractors.code_data_links.enabled (default True).
+    cdl_cfg = ext.get('code_data_links') or {}
+    if cdl_cfg.get('enabled', True):
+        code_data_enricher = _build_code_data_enricher(cdl_cfg, cfg.get('fallback') or {})
+        if code_data_enricher is not None:
+            enrichers.append(code_data_enricher)
+
     # Legacy HTML extractors registered under their publisher names (flag-gated).
     legacy = {
         'arxiv': ArxivExtractor(),
@@ -146,6 +154,74 @@ def _build_extractor() -> DoiResolverExtractor:
         legacy_extractors=legacy,
         legacy_flags=legacy_flags,
         fallback_chain=fallback_chain,
+    )
+
+
+def _build_code_data_enricher(cdl_cfg: dict, fb_cfg: dict):
+    """Build CodeDataEnricher from config; return None if it can't be wired.
+
+    Keeps all fragile imports local so a missing optional dependency doesn't
+    break the rest of the extractor chain.
+    """
+    try:
+        from ..enrichers import CodeDataEnricher
+        from ..enrichers.heuristic_labeler import HeuristicLabeler
+        from ..enrichers.sources.arxiv_ar5iv import ArxivAr5ivSource
+        from ..enrichers.sources.europepmc_fulltext import EuropePmcFulltextSource
+        from ..enrichers.validator import LinkValidator
+        from ..utils.config_loader import get_project_root
+    except ImportError as e:
+        get_logger().info(f"[extractors] code-data enricher disabled: {e}")
+        return None
+
+    sources: list = []
+    src_cfg = cdl_cfg.get('sources') or {}
+    if src_cfg.get('europepmc', True):
+        sources.append(EuropePmcFulltextSource())
+    if src_cfg.get('arxiv_ar5iv', True):
+        sources.append(ArxivAr5ivSource())
+    # crawl4ai_page source is optional; imported lazily if both `.[fallback]`
+    # extras are installed AND the config flag says so.
+    if src_cfg.get('crawl4ai', True):
+        try:
+            from ..enrichers.sources.crawl4ai_page import Crawl4AiPageSource
+            sources.append(Crawl4AiPageSource(fb_cfg=fb_cfg))
+        except Exception as e:                 # noqa: BLE001
+            get_logger().info(f"[extractors] crawl4ai_page source disabled: {e}")
+
+    if not sources:
+        get_logger().info("[extractors] code-data enricher has no sources enabled; skipping")
+        return None
+
+    val_cfg = cdl_cfg.get('validation') or {}
+    validator = LinkValidator(
+        cache_dir=get_project_root() / val_cfg.get('cache_dir', 'data/link_cache'),
+        ttl_days=int(val_cfg.get('cache_ttl_days', 30)),
+        timeout_s=float(val_cfg.get('timeout_s', 3.0)),
+    )
+
+    labeler_cfg = cdl_cfg.get('labeler') or {}
+    heuristic_cfg = labeler_cfg.get('heuristic') or {}
+    heuristic = HeuristicLabeler(
+        label_keywords=heuristic_cfg.get('label_keywords'),
+    )
+
+    llm_labeler = None
+    llm_cfg = labeler_cfg.get('llm') or {}
+    if llm_cfg.get('enabled', True):
+        try:
+            from ..enrichers.llm_labeler import LlmLabeler
+            llm_labeler = LlmLabeler(fb_cfg=fb_cfg, cdl_cfg=cdl_cfg)
+        except Exception as e:                 # noqa: BLE001
+            get_logger().info(f"[extractors] llm_labeler disabled: {e}")
+
+    return CodeDataEnricher(
+        sources=sources,
+        validator=validator,
+        heuristic_labeler=heuristic,
+        llm_labeler=llm_labeler,
+        platform_flags=cdl_cfg.get('platforms'),
+        max_per_category=int(cdl_cfg.get('max_links_per_category', 5)),
     )
 
 
