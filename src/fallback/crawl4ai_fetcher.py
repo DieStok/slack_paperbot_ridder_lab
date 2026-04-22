@@ -86,15 +86,25 @@ class Crawl4AiFallback:
         from crawl4ai.content_filter_strategy import PruningContentFilter
         from crawl4ai.extraction_strategy import JsonCssExtractionStrategy
         from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator
+        import os as _os
+        from pathlib import Path as _Path
 
         browser_args = ["--disable-dev-shm-usage", "--no-sandbox"]
         browser_cfg_kwargs: Dict[str, Any] = dict(
             headless=True,
             extra_args=browser_args,
         )
-        user_data_dir_cfg = cfg.get('user_data_dir')
+        # Per-worker browser profile: when the SLURM worker sbatch exports
+        # PAPERBOT_BROWSER_PROFILE_DIR (pointing at $TMPDIR/...), honor it
+        # and skip the shared NFS-backed config value. Keeps concurrent
+        # compute-node workers from corrupting a shared profile.
+        env_profile = _os.environ.get('PAPERBOT_BROWSER_PROFILE_DIR')
+        user_data_dir_cfg = env_profile or cfg.get('user_data_dir')
         if user_data_dir_cfg:
-            udd = _resolve_to_project(user_data_dir_cfg, self._project_root)
+            if env_profile:
+                udd = _Path(env_profile)          # absolute path from SLURM
+            else:
+                udd = _resolve_to_project(user_data_dir_cfg, self._project_root)
             udd.mkdir(parents=True, exist_ok=True)
             browser_cfg_kwargs['use_managed_browser'] = True
             browser_cfg_kwargs['user_data_dir'] = str(udd)
