@@ -46,6 +46,10 @@ data/upgrade_cache/
 # Dry-run artifacts (plan 2026-04-22-feat-doi-first-extractor-chain)
 dry_runs/
 
+# Live-run audit artifacts (plan 2026-04-22-fix-fulltext-url-post-logs-render-bugs).
+# One HTML file per cron fire; auto-pruned after diagnostics.post_logs.retention_days.
+data/post_logs/
+
 # Repo-local Playwright browser binaries + managed-browser profile (installed via
 # `uv run playwright install chromium --only-shell`). ~230 MB, not source.
 browsers/

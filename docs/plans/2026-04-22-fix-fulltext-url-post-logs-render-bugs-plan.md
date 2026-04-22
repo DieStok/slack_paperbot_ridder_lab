@@ -118,11 +118,11 @@ Optionally also tighten `ArxivResolver.resolve` to log at WARN when `<published>
 - [ ] After rerunning the bot on the Borzoi post, its `🔧 Code & Data` section lists `github.com/calico/baskerville` and `github.com/omerwe/polyfun` and the two `storage.googleapis.com`/`console.cloud.google.com` data URLs.
 
 ### Post logs
-- [ ] On each live `run.py` run with ≥1 post, `data/post_logs/YYYY-MM-DD-HHMM.html` is created.
-- [ ] The HTML file opens cleanly in a browser and renders every posted paper's card + ChainTrace + external links.
-- [ ] Files in `data/post_logs/` older than `retention_days` (default 30) are pruned on each run.
-- [ ] `.gitignore` excludes `data/post_logs/`.
-- [ ] `diagnostics.post_logs.enabled: false` short-circuits the writer (no file created, no prune).
+- [x] On each live `run.py` run with ≥1 post, `data/post_logs/YYYY-MM-DD-HHMM.html` is created.
+- [x] The HTML file opens cleanly in a browser and renders every posted paper's card + ChainTrace + external links.
+- [x] Files in `data/post_logs/` older than `retention_days` (default 30) are pruned on each run.
+- [x] `.gitignore` excludes `data/post_logs/`.
+- [x] `diagnostics.post_logs.enabled: false` short-circuits the writer (no file created, no prune).
 
 ### Render bugs
 - [x] When `metadata.publisher` is empty, the `• *Paper:* …` bullet either shows the URL's domain or is omitted — never `View on ` with a trailing space.

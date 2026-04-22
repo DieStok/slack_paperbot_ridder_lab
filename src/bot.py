@@ -14,6 +14,7 @@ from typing import Optional
 
 from .diagnostics import ChainTrace
 from .formatters.multipaper_renderer import render_batch
+from .post_log import PostLog, prune_old_logs
 from .slack_client import (
     fetch_recent_messages,
     post_paper_batch_response,
@@ -95,6 +96,14 @@ def run_bot() -> int:
     papers_posted = 0
     newest_ts: Optional[str] = None
 
+    # Local audit log: one HTML artifact per run under data/post_logs/.
+    # See src/post_log.py and `diagnostics.post_logs.*` in config.yaml.
+    post_log = PostLog(
+        channel_name=cfg.get('slack', {}).get('channel_name', channel_id),
+        lookback_hours=int(lookback_override_s) if lookback_override_s and lookback_override_s.isdigit() else 0,
+    )
+    post_log.upgrades = upgrades
+
     for message in messages_sorted:
         ts = message.get('ts', '')
         if newest_ts is None or float(ts) > float(newest_ts):
@@ -142,8 +151,10 @@ def run_bot() -> int:
             # Single-paper post: preserve today's exact rendering. Spare the
             # reader the "1 of 1" banners.
             m, t = valid[0]
-            if post_paper_response(channel_id, ts, m, trace=t):
+            ok = post_paper_response(channel_id, ts, m, trace=t)
+            if ok:
                 papers_posted += 1
+            post_log.record(parent_ts=ts, parent_text=text, meta=m, trace=t, posted=bool(ok))
         else:
             # Multi-paper post: apply cap, render batch, post serially.
             batch = valid[:cap]
@@ -159,12 +170,28 @@ def run_bot() -> int:
             )
             if posted:
                 papers_posted += len(batch)
+            # Audit every paper in the batch (including the ones cut by the
+            # per-post cap — we mark those as not-posted so the reason surfaces
+            # in the HTML).
+            batch_ok = posted > 0
+            for m, t in batch:
+                post_log.record(parent_ts=ts, parent_text=text, meta=m, trace=t, posted=batch_ok)
+            for m, t in valid[cap:]:
+                post_log.record(parent_ts=ts, parent_text=text, meta=m, trace=t, posted=False)
 
         state.mark_processed(ts)
 
     if newest_ts:
         state.set_oldest_ts(newest_ts)
     state.set_last_run()
+
+    # Write the run's audit HTML and prune old ones. Best-effort — any
+    # failure logs at WARN and does not affect the exit code.
+    try:
+        post_log.write_html(project_root=get_project_root(), cfg=cfg)
+        prune_old_logs(project_root=get_project_root(), cfg=cfg)
+    except Exception as e:                      # noqa: BLE001 — audit must not break the run
+        logger.warning(f'[post_log] unexpected error: {e}')
 
     logger.info('=' * 60)
     logger.info('Run complete')

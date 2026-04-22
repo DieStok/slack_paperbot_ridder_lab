@@ -239,6 +239,15 @@ diagnostics:
     cache_ttl_seconds: 86400
     network_timeout_s: 5
 
+  # Local audit log of every live-run post. One HTML artifact per run under
+  # the gitignored `output_dir`, rendered with the same template as dry-run
+  # reports. Useful for spotting missing code/data links or other post-level
+  # regressions after the fact. See src/post_log.py.
+  post_logs:
+    enabled: true
+    retention_days: 30          # auto-prune older files on each run
+    output_dir: "data/post_logs"
+
 # Logging
 logging:
   level: INFO
