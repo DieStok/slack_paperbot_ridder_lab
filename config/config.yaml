@@ -1,17 +1,15 @@
 # Slack Paper Bot Configuration
+# See docs/plans/2026-04-22-feat-doi-first-extractor-chain-plan.md for rationale behind each section.
 
 slack:
-  # Channel to monitor (name for reference, actual ID in .env)
   channel_name: "fyi-papers"
-  # Reply in thread (true) or as separate message (false)
   reply_in_thread: true
-  # How far back to look for messages on first run (hours)
   initial_lookback_hours: 24
-  # Maximum age of messages to process (days) - ignore older messages
-  # Set to 0 or remove to process all messages
+  # Ignore messages older than this (days). Set 0 or remove to disable the cap.
   max_message_age_days: 180
 
-# Supported publisher domains
+# Supported publisher domains (URLs NOT in this list still reach the locator chain —
+# this is used by url_processor for the quick "is this a paper URL?" check)
 publishers:
   supported:
     - arxiv.org
@@ -19,41 +17,127 @@ publishers:
     - medrxiv.org
     - nature.com
     - cell.com
+    - linkinghub.elsevier.com
+    - sciencedirect.com
     - science.org
-    - sciencemag.org
-  
-  # Code platforms - ignore these URLs
+    - academic.oup.com
+    - doi.org
+
+  # Code platforms — skip URLs from these
   code_platforms:
     - github.com
     - gitlab.com
     - huggingface.co
     - bitbucket.org
-  
-  # Blog platforms - ignore these URLs
+
+  # Blog platforms — skip
   blogs:
     - medium.com
     - substack.com
     - wordpress.com
     - blogspot.com
 
-# HTTP settings for fetching papers
+# HTTP settings for fetching papers / HTML fallback pages
 http:
   timeout: 15
   max_retries: 3
-  # Delay between retries (seconds)
   retry_delay: 2
 
-# Logging configuration
+# DOI-first extractor chain (plan: Phase 1)
+extractors:
+  # Chain: locator → crossref → ncbi_abstract → openalex → europepmc → [legacy] → crawl4ai → llm
+  use_legacy_html:
+    arxiv: false
+    biorxiv: false
+    nature: false
+
+  # Contact details used for polite-pool access to CrossRef & NCBI. Override via env NCBI_API_KEY etc.
+  contact_mailto: "dieter_stoker@hotmail.com"
+
+  crossref:
+    base_url: "https://api.crossref.org"
+    timeout_s: 15
+
+  ncbi:
+    base_url: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+    idconv_url: "https://www.ncbi.nlm.nih.gov/pmc/utils/idconv/v1.0/"
+    tool: "slack-paper-bot"
+    timeout_s: 15
+    # API key optional. If set via env NCBI_API_KEY, rate lifts 3 rps -> 10 rps.
+    # Can also be set here.
+    api_key: null
+
+  openalex:
+    base_url: "https://api.openalex.org"
+    timeout_s: 15
+
+  europepmc:
+    base_url: "https://www.ebi.ac.uk/europepmc/webservices/rest"
+    timeout_s: 15
+
+  arxiv_api:
+    base_url: "http://export.arxiv.org/api/query"
+    timeout_s: 15
+
+# Fallback tier (Phase 2): crawl4ai + local LLM via Ollama on HPC
+fallback:
+  crawl4ai:
+    enabled: true
+    timeout_s: 60
+    browser: "chromium"
+    # Persistent profile for Cloudflare bypass on Cell/ScienceDirect/Science
+    # (bootstrap once interactively via `crwl profiles`; must live on shared
+    # storage, NOT inside $HOME's 5GB quota).
+    user_data_dir: "/hpc/compgen/users/dstoker/paperbot-browser-profile"
+    # Override where Playwright stores Chromium binaries (set as env var at
+    # start of any sbatch that uses crawl4ai).
+    playwright_browsers_path: "/hpc/compgen/users/dstoker/playwright-browsers"
+  llm:
+    enabled: true
+    # Model tag — primary: text-only Qwen3.6 repack (resolves Ollama mmproj blocker).
+    # Documented backup if this ever breaks: gemma4:26b-a4b-it-q8_0
+    model: "batiai/qwen3.6-35b:q6"
+    # Null => OllamaRunner auto-discovers (cached in endpoint_state_file).
+    ollama_endpoint: null
+    endpoint_state_file: "data/ollama_endpoint.txt"
+    ollama_scripts_dir: "/hpc/compgen/projects/ollama/ollama_run/analysis/dstoker"
+    # Context window. Default 128k per plan. Configurable.
+    context_length: 128000
+    # Clip crawl4ai markdown to this many tokens before hand-off.
+    max_input_tokens: 96000
+    temperature: 0.0
+    request_timeout_s: 180
+    num_predict: 2048         # hard cap on LLM output (plan: anti-runaway guard)
+    kv_cache_type: "q8_0"     # halves KV VRAM at 128k; Unsloth reports lossless
+    sbatch:
+      account: "compgen"
+      partition: "gpu"
+      gpus_per_node: 1
+      cpus_per_task: 8
+      mem: "64G"
+      time: "04:00:00"
+
+# Dry-run mode (Phase 3)
+dryrun:
+  output_dir: "dry_runs"
+
+# Diagnostic output — attach ChainTrace summary to every live post + dry-run row
+diagnostic_output: true
+diagnostics:
+  upgrade_checks:
+    enabled: true
+    packages: [crawl4ai, ollama, playwright]
+    check_ollama_server: true
+    cache_ttl_seconds: 86400
+    network_timeout_s: 5
+
+# Logging
 logging:
   level: INFO
-  # Log file path (relative to project root)
   file: logs/paper_bot.log
-  # Max log file size in MB before rotation
   max_size_mb: 10
-  # Number of backup files to keep
   backup_count: 5
 
 # State persistence
 state:
-  # File to track processed messages
   file: data/processed_messages.json
