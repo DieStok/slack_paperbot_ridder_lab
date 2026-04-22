@@ -51,8 +51,10 @@ dry_runs/
 browsers/
 browser-profile/
 
-# Ollama endpoint state (written by the sbatch script each run)
+# Ollama endpoint state + per-job runtime metadata (written by sbatch each run)
 data/ollama_endpoint.txt
+data/ollama_gpu.txt
+data/ollama_memory_log.csv
 
 # Ollama sbatch job logs
 logs/ollama_*.out
