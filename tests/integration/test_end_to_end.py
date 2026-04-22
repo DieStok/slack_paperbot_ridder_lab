@@ -72,6 +72,15 @@ CASES = [
          "min_authors": 3},
         id="arxiv",
     ),
+    # Regression: Cell Genomics PII with a letter in the ISSN body (2666-979X)
+    # used to break the PII regex. ChromBERT, posted to fyi-papers on 2026-04-17.
+    pytest.param(
+        "https://www.cell.com/cell-genomics/fulltext/S2666-979X(25)00386-6",
+        {"doi": "10.1016/j.xgen.2025.101130",
+         "title_substr": "chrombert",
+         "min_authors": 5},
+        id="cell_genomics_pii_with_letter",
+    ),
 ]
 
 

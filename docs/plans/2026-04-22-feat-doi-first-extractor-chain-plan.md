@@ -787,12 +787,12 @@ extractors:
     nature: false
   crossref:
     base_url: "https://api.crossref.org"
-    mailto: "dieter_stoker@hotmail.com"     # polite-pool access
+    mailto: "YOUR_EMAIL_HERE@PROVIDER.COM"     # polite-pool access
     timeout_s: 15
   ncbi:
     base_url: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
     tool: "slack-paper-bot"
-    email: "dieter_stoker@hotmail.com"
+    email: "YOUR_EMAIL_HERE@PROVIDER.COM"
     timeout_s: 15
   arxiv_api:
     base_url: "http://export.arxiv.org/api"

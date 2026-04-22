@@ -12,6 +12,7 @@ import pytest
 from src.extractors.locators import (
     ArxivLocator,
     BiorxivLocator,
+    CellLocator,
     GenericDoiLocator,
     NatureLocator,
     OupLocator,
@@ -89,6 +90,57 @@ def test_generic_doi_matches_bare_doi_link(url, expected_doi):
     assert ident is not None
     assert ident.kind == "doi"
     assert ident.value == expected_doi
+
+
+class _FakeCrossrefForCell:
+    """Minimal stub — the CellLocator only calls `.search_alt_id(pii, issn=...)`
+    so we can pre-seed what CrossRef would have returned."""
+
+    def __init__(self, *, issn_scoped: dict, unscoped: dict):
+        self._issn_scoped = issn_scoped
+        self._unscoped = unscoped
+        self.calls: list = []
+
+    def search_alt_id(self, pii: str, issn=None):
+        self.calls.append((pii, issn))
+        if issn is not None:
+            return self._issn_scoped.get((pii, issn))
+        return self._unscoped.get(pii)
+
+
+def test_cell_locator_accepts_pii_with_letter_in_issn_body():
+    """Cell Genomics PIIs embed the ISSN `2666-979X`; the non-digit `X` used
+    to break the PII regex. Regression test for the ChromBERT case where
+    `https://www.cell.com/cell-genomics/fulltext/S2666-979X(25)00386-6`
+    silently fell through to `resolve-fail`."""
+    url = "https://www.cell.com/cell-genomics/fulltext/S2666-979X(25)00386-6"
+    fake = _FakeCrossrefForCell(
+        issn_scoped={("S2666979X25003866", "2666-979X"): "10.1016/j.xgen.2025.101130"},
+        unscoped={},
+    )
+    loc = CellLocator(fake)
+    ident = loc.locate(url)
+    assert ident is not None, "Cell Genomics PII must resolve"
+    assert ident.kind == "doi"
+    assert ident.value == "10.1016/j.xgen.2025.101130"
+    assert fake.calls == [("S2666979X25003866", "2666-979X")]
+
+
+def test_cell_locator_retries_unscoped_when_issn_search_misses():
+    """CrossRef's alternative-id index is not always ISSN-tight for Cell-
+    family records; when the ISSN-scoped query misses, the locator retries
+    unscoped. Confirmed behavior needed for ChromBERT-class URLs."""
+    url = "https://www.cell.com/cell-genomics/fulltext/S2666-979X(25)00386-6"
+    fake = _FakeCrossrefForCell(
+        issn_scoped={},    # ISSN-scoped misses
+        unscoped={"S2666979X25003866": "10.1016/j.xgen.2025.101130"},
+    )
+    loc = CellLocator(fake)
+    ident = loc.locate(url)
+    assert ident is not None
+    assert ident.value == "10.1016/j.xgen.2025.101130"
+    assert fake.calls[0] == ("S2666979X25003866", "2666-979X")   # scoped attempt first
+    assert fake.calls[1] == ("S2666979X25003866", None)           # unscoped retry
 
 
 def test_oup_no_doi_in_path_returns_none():

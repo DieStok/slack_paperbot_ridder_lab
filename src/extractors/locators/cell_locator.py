@@ -14,7 +14,10 @@ from typing import Optional
 from ..base_extractor import Locator, ResolvedIdentifier
 
 
-_PII_RE = re.compile(r'/(?:fulltext|abstract|pdfExtended|pii)/(S\d{4}-?\d{4}\(?\d{2}\)?\d{5}-?\d)', re.I)
+# Cell PII shape: `S<4 digits>-<4 ISSN-body chars>(<2-digit year>)<5-digit seq>-<check char>`
+# The second group is `\w{4}` (not `\d{4}`) because some Cell-family ISSNs have a letter,
+# e.g., Cell Genomics ISSN 2666-979X → PII `S2666-979X(26)00123-4`.
+_PII_RE = re.compile(r'/(?:fulltext|abstract|pdfExtended|pii)/(S\d{4}-?\w{4}\(?\d{2}\)?\d{5}-?\w)', re.I)
 _JOURNAL_PATH_RE = re.compile(r'cell\.com/([a-z\-]+)/', re.I)
 
 
@@ -69,10 +72,16 @@ class CellLocator(Locator):
             return None
         pii_raw = pii_m.group(1)
         pii_norm = re.sub(r'[^A-Za-z0-9]', '', pii_raw)
-        # Journal path → ISSN for narrower CrossRef search
+        # Journal path → ISSN for a narrower CrossRef search when possible.
         j = _JOURNAL_PATH_RE.search(url)
         issn = ISSN_FOR_JOURNAL.get(j.group(1).lower()) if j else None
-        doi = self._cr.search_alt_id(pii_norm, issn=issn)
+        # Try the ISSN-scoped search first (fewer false positives); if that
+        # misses (CrossRef's alternative-id index is not always ISSN-tight for
+        # Cell-family records), retry unscoped. Confirmed case that required
+        # this retry: PII `S2666-979X(25)00386-6` → DOI `10.1016/j.xgen.2025.101130`.
+        doi = self._cr.search_alt_id(pii_norm, issn=issn) if issn else None
+        if not doi:
+            doi = self._cr.search_alt_id(pii_norm)
         if not doi:
             return None
         return ResolvedIdentifier(

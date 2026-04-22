@@ -52,7 +52,7 @@ extractors:
     nature: false
 
   # Contact details used for polite-pool access to CrossRef & NCBI. Override via env NCBI_API_KEY etc.
-  contact_mailto: "dieter_stoker@hotmail.com"
+  contact_mailto: "YOUR_EMAIL_HERE@PROVIDER.COM"
 
   crossref:
     base_url: "https://api.crossref.org"
