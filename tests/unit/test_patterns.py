@@ -59,6 +59,61 @@ def test_classify_unknown_urls_return_none(url):
     assert classify(url) is None
 
 
+@pytest.mark.parametrize("url", [
+    # HuggingFace documentation / site paths — NOT models/datasets/spaces
+    "https://huggingface.co/docs/hub",
+    "https://huggingface.co/docs/transformers/index",
+    "https://huggingface.co/blog/my-post",
+    "https://huggingface.co/learn/nlp-course",
+    "https://huggingface.co/chat/settings",
+    "https://huggingface.co/pricing",
+    "https://huggingface.co/welcome",
+    "https://huggingface.co/models",              # browse page, not a repo
+    "https://huggingface.co/datasets",            # browse page
+    "https://huggingface.co/spaces",              # browse page
+    "https://huggingface.co/tasks/token-classification",
+    "https://huggingface.co/papers/2406.01234",
+
+    # GitHub site paths (not repos)
+    "https://github.com/features",
+    "https://github.com/pricing",
+    "https://github.com/enterprise",
+    "https://github.com/topics/machine-learning",
+    "https://github.com/orgs/someorg",
+    "https://github.com/trending/python",
+    "https://github.com/marketplace/actions/foo",
+
+    # GitLab site paths
+    "https://gitlab.com/explore/projects",
+    "https://gitlab.com/users/someone/projects",
+
+    # Bitbucket marketing
+    "https://bitbucket.org/product",
+    "https://bitbucket.org/pricing",
+])
+def test_reserved_site_paths_are_rejected(url):
+    """Regression — see user report in #ce:work session: the enricher
+    surfaced `huggingface.co/docs/hub` as a 'data' link. Classifier now
+    rejects reserved first-path segments across every code/data platform.
+    """
+    assert classify(url) is None, f"{url!r} should not classify as a repo/model/dataset"
+
+
+@pytest.mark.parametrize("url, platform", [
+    # Real HuggingFace content URLs still pass after the reserved-path filter
+    ("https://huggingface.co/openai/gpt-2", "huggingface"),
+    ("https://huggingface.co/datasets/anthropic/hh-rlhf", "huggingface"),
+    ("https://huggingface.co/spaces/stabilityai/stable-diffusion", "huggingface"),
+    # Real GitHub content URLs still pass
+    ("https://github.com/openai/gpt-2", "github"),
+    ("https://github.com/microsoft/DeepSpeed", "github"),
+])
+def test_real_content_still_classifies(url, platform):
+    cl = classify(url)
+    assert cl is not None
+    assert cl.platform == platform
+
+
 def test_extract_from_text_preserves_order_and_dedupes():
     text = """
     Code: https://github.com/org/repo (main line)

@@ -24,6 +24,11 @@ class LinkPattern:
     url_re: re.Pattern                         # full-URL matcher
     normalize: Callable[[str], str]            # canonicalization fn
     validate: bool = True                      # False → skip HEAD probing (DOIs)
+    # URLs whose first user-slot path segment is in this set are not real
+    # repos/models/datasets — they're reserved documentation or marketing
+    # paths (e.g., `huggingface.co/docs/hub`, `github.com/features`).
+    # Checked by `classify()` AFTER url_re matches.
+    reserved_user_slots: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -155,6 +160,15 @@ REGISTRY: List[LinkPattern] = [
         url_re=re.compile(r'https?://(?:www\.)?github\.com/[^/\s]+/[^/\s#?]+', re.I),
         normalize=_normalize_github,
         validate=True,
+        # Reserved paths on github.com that aren't repos:
+        # site navigation, marketing, meta features, topic browse.
+        reserved_user_slots=(
+            'about', 'codespaces', 'customer-stories', 'enterprise', 'events',
+            'explore', 'features', 'issues', 'login', 'logout', 'marketplace',
+            'new', 'notifications', 'orgs', 'organizations', 'password_reset',
+            'pricing', 'pulls', 'readme', 'search', 'security', 'sessions',
+            'settings', 'signup', 'site', 'sponsors', 'stars', 'topics', 'trending',
+        ),
     ),
     LinkPattern(
         platform='gitlab', kind='code',
@@ -162,6 +176,10 @@ REGISTRY: List[LinkPattern] = [
         url_re=re.compile(r'https?://(?:www\.)?gitlab\.com/(?:[^/\s]+/){1,3}[^/\s#?]+', re.I),
         normalize=_normalize_gitlab,
         validate=True,
+        reserved_user_slots=(
+            'admin', 'dashboard', 'explore', 'help', 'search', 'users', 'pricing',
+            'features', 'solutions', 'customers', 'blog',
+        ),
     ),
     LinkPattern(
         platform='bitbucket', kind='code',
@@ -169,6 +187,10 @@ REGISTRY: List[LinkPattern] = [
         url_re=re.compile(r'https?://(?:www\.)?bitbucket\.org/[^/\s]+/[^/\s#?]+', re.I),
         normalize=_normalize_bitbucket,
         validate=True,
+        reserved_user_slots=(
+            'product', 'pricing', 'enterprise', 'blog', 'support', 'account',
+            'dashboard', 'repo', 'snippets',
+        ),
     ),
     LinkPattern(
         platform='codeberg', kind='code',
@@ -176,6 +198,9 @@ REGISTRY: List[LinkPattern] = [
         url_re=re.compile(r'https?://(?:www\.)?codeberg\.org/[^/\s]+/[^/\s#?]+', re.I),
         normalize=_normalize_codeberg,
         validate=True,
+        reserved_user_slots=(
+            'admin', 'explore', 'help', 'issues', 'search', 'user', 'signup', 'login',
+        ),
     ),
 
     # --- Data platforms ---
@@ -189,6 +214,18 @@ REGISTRY: List[LinkPattern] = [
         ),
         normalize=_normalize_huggingface,
         validate=True,
+        # Reserved first-path segments on huggingface.co that aren't models,
+        # datasets, or spaces. `datasets` and `spaces` ARE real content-type
+        # prefixes — classify() strips those before checking this set.
+        reserved_user_slots=(
+            'about', 'blog', 'chat', 'course', 'docs', 'enterprise', 'inference-api',
+            'inference-endpoints', 'join', 'learn', 'login', 'new', 'new-dataset',
+            'new-space', 'organizations', 'papers', 'pricing', 'privacy', 'pro',
+            'settings', 'support', 'tasks', 'terms', 'welcome',
+            # These are also valid path prefixes but the URL `huggingface.co/models`
+            # alone (no user segment after) means the browse page.
+            'models', 'datasets', 'spaces',
+        ),
     ),
     # Zenodo — DOI-based, skip validation.
     LinkPattern(
@@ -247,30 +284,62 @@ REGISTRY: List[LinkPattern] = [
 # -------------------------------------------------------------------------
 
 
+def _user_slot(url: str, platform: str) -> Optional[str]:
+    """Return the user/org path segment of a URL, or None.
+
+    For HuggingFace, URLs may be prefixed with `/datasets/` or `/spaces/` —
+    those are content-type prefixes, NOT user names, so we skip them.
+    For every other platform, the user slot is the first path segment.
+    """
+    u = url.split('://', 1)[-1]
+    parts = u.split('/', 2)[1:]        # drop host; keep path-only segments
+    if not parts:
+        return None
+    first = parts[0].lower()
+    if platform == 'huggingface' and first in ('datasets', 'spaces'):
+        if len(parts) >= 2:
+            return parts[1].lower()
+        return None
+    return first
+
+
 def classify(url: str) -> Optional[ClassifiedLink]:
     """Return a `ClassifiedLink` if the URL matches any known pattern, else None.
+
+    Rejects URLs that match a pattern's `url_re` but whose first user-slot
+    path segment is in the pattern's `reserved_user_slots` (e.g.
+    `huggingface.co/docs/hub` matches the HF regex but `docs` is reserved
+    documentation, not a model repo).
 
     The original URL is preserved on `ClassifiedLink.original_url`; the
     `url` field carries the normalized (canonical) form that goes into
     `PaperMetadata.external_links` after de-dup.
     """
     for pat in REGISTRY:
-        if pat.url_re.match(url):
-            try:
-                return ClassifiedLink(
-                    platform=pat.platform,
-                    kind=pat.kind,
-                    url=pat.normalize(url),
-                    original_url=url,
-                    pattern=pat,
-                )
-            except Exception:                   # noqa: BLE001
-                # Normalize should never raise, but on the off chance it does
-                # fall back to unnormalized matching.
-                return ClassifiedLink(
-                    platform=pat.platform, kind=pat.kind,
-                    url=url, original_url=url, pattern=pat,
-                )
+        if not pat.url_re.match(url):
+            continue
+        # Reserved-path gate — real-repo URLs only.
+        if pat.reserved_user_slots:
+            slot = _user_slot(url, pat.platform)
+            if slot is not None and slot in pat.reserved_user_slots:
+                # Don't try other patterns; a URL like github.com/features
+                # that matches the GitHub regex isn't going to match Zenodo.
+                return None
+        try:
+            return ClassifiedLink(
+                platform=pat.platform,
+                kind=pat.kind,
+                url=pat.normalize(url),
+                original_url=url,
+                pattern=pat,
+            )
+        except Exception:                       # noqa: BLE001
+            # Normalize should never raise, but on the off chance it does
+            # fall back to unnormalized matching.
+            return ClassifiedLink(
+                platform=pat.platform, kind=pat.kind,
+                url=url, original_url=url, pattern=pat,
+            )
     return None
 
 
