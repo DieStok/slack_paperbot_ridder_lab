@@ -15,7 +15,6 @@ Design:
 
 from __future__ import annotations
 
-import os
 import subprocess
 import tempfile
 import time
@@ -30,9 +29,29 @@ from ..utils.logger import get_logger
 _DEFAULT_READY_TIMEOUT_S = 600
 
 
+def _resolve_to_project(value: str, project_root: Path) -> Path:
+    p = Path(value)
+    if p.is_absolute():
+        return p
+    return (project_root / p).resolve()
+
+
 class OllamaRunner:
-    def __init__(self, cfg: Dict[str, Any], *, project_root: Path):
-        """`cfg` is the `fallback.llm` block from config.yaml."""
+    def __init__(
+        self,
+        cfg: Dict[str, Any],
+        *,
+        project_root: Path,
+        browsers_path_cfg: Optional[str] = None,
+    ):
+        """`cfg` is the `fallback.llm` block from config.yaml.
+
+        `browsers_path_cfg` is the `fallback.crawl4ai.playwright_browsers_path`
+        value — passed separately because this runner is under `fallback.llm`
+        but the sbatch script wants to export PLAYWRIGHT_BROWSERS_PATH so that
+        any crawl4ai task we later launch from inside the same SLURM job uses
+        the same binaries. Relative paths resolve against the project root.
+        """
         self._cfg = cfg
         self._project_root = project_root
         self._endpoint_cfg = cfg.get('ollama_endpoint')  # may be None → auto-discover
@@ -42,6 +61,10 @@ class OllamaRunner:
         self._num_ctx = int(cfg.get('context_length', 128000))
         self._kv_cache_type = cfg.get('kv_cache_type', 'q8_0')
         self._sbatch = cfg.get('sbatch') or {}
+        if browsers_path_cfg:
+            self._browsers_path = _resolve_to_project(browsers_path_cfg, project_root)
+        else:
+            self._browsers_path = project_root / 'browsers'
         self._log = get_logger()
 
     def endpoint(self) -> Optional[str]:
@@ -149,8 +172,9 @@ cd {self._scripts_dir}
 export OLLAMA_KV_CACHE_TYPE={self._kv_cache_type}
 # Context length — agent/web workloads per docs.ollama.com should use >=64k.
 export OLLAMA_CONTEXT_LENGTH={self._num_ctx}
-# Playwright browser shared location (so crawl4ai can reuse across jobs).
-export PLAYWRIGHT_BROWSERS_PATH={os.environ.get('PLAYWRIGHT_BROWSERS_PATH', '/hpc/compgen/users/dstoker/playwright-browsers')}
+# Repo-local Playwright browsers — keeps the bot self-contained. Install
+# once with: PLAYWRIGHT_BROWSERS_PATH=<repo>/browsers uv run playwright install chromium --only-shell
+export PLAYWRIGHT_BROWSERS_PATH={self._browsers_path}
 
 ./start_ollama.sh
 

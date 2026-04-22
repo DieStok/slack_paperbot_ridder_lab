@@ -52,7 +52,14 @@ class LlmMetadataExtractor:
         self._cfg = fb_cfg.get('llm') or {}
         self._project_root = project_root
         self._log = get_logger()
-        self._runner = OllamaRunner(self._cfg, project_root=project_root)
+        # Thread the crawl4ai browsers path through so the sbatch runner
+        # exports the right PLAYWRIGHT_BROWSERS_PATH for any in-job crawl4ai work.
+        browsers_path = (fb_cfg.get('crawl4ai') or {}).get('playwright_browsers_path')
+        self._runner = OllamaRunner(
+            self._cfg,
+            project_root=project_root,
+            browsers_path_cfg=browsers_path,
+        )
         self._client: Optional[OllamaClient] = None
 
     def _build_client(self) -> OllamaClient:

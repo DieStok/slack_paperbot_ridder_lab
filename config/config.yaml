@@ -85,13 +85,16 @@ fallback:
     enabled: true
     timeout_s: 60
     browser: "chromium"
-    # Persistent profile for Cloudflare bypass on Cell/ScienceDirect/Science
-    # (bootstrap once interactively via `crwl profiles`; must live on shared
-    # storage, NOT inside $HOME's 5GB quota).
-    user_data_dir: "/hpc/compgen/users/dstoker/paperbot-browser-profile"
-    # Override where Playwright stores Chromium binaries (set as env var at
-    # start of any sbatch that uses crawl4ai).
-    playwright_browsers_path: "/hpc/compgen/users/dstoker/playwright-browsers"
+    # Playwright browser binaries live here. Relative paths resolve against
+    # the project root. Keep it repo-local so the bot is self-contained;
+    # install once with:
+    #   PLAYWRIGHT_BROWSERS_PATH="$(pwd)/browsers" uv run playwright install chromium --only-shell
+    playwright_browsers_path: "browsers"
+    # Persistent user-data-dir for Cloudflare bypass on Cell/ScienceDirect/Science.
+    # Also repo-local. Bootstrap once interactively with
+    #   crwl profiles  (see docs.crawl4ai.com/advanced/identity-based-crawling/)
+    # to populate this directory with a real browser profile + cookies.
+    user_data_dir: "browser-profile"
   llm:
     enabled: true
     # Model tag — primary: text-only Qwen3.6 repack (resolves Ollama mmproj blocker).

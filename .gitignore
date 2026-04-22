@@ -46,6 +46,18 @@ data/upgrade_cache/
 # Dry-run artifacts (plan 2026-04-22-feat-doi-first-extractor-chain)
 dry_runs/
 
+# Repo-local Playwright browser binaries + managed-browser profile (installed via
+# `uv run playwright install chromium --only-shell`). ~230 MB, not source.
+browsers/
+browser-profile/
+
+# Ollama endpoint state (written by the sbatch script each run)
+data/ollama_endpoint.txt
+
+# Ollama sbatch job logs
+logs/ollama_*.out
+logs/ollama_*.err
+
 # uv
 .python-version
 

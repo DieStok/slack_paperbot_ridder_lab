@@ -38,6 +38,14 @@ class Crawl4AiFallback:
         self._log = get_logger()
         self._llm_extractor = None  # lazily built on first LLM path
 
+        # Point Playwright at the configured (repo-local) browsers dir so this
+        # bot is self-contained — independent of any globally-installed browsers.
+        browsers_cfg = ((fb_cfg.get('crawl4ai') or {}).get('playwright_browsers_path')
+                        or 'browsers')
+        browsers_path = _resolve_to_project(browsers_cfg, project_root)
+        import os as _os
+        _os.environ.setdefault('PLAYWRIGHT_BROWSERS_PATH', str(browsers_path))
+
     def fetch_and_extract(self, url: str, trace: ChainTrace) -> Optional[PaperMetadata]:
         meta_from_css, fit_md = self._crawl(url, trace)
 
@@ -84,10 +92,12 @@ class Crawl4AiFallback:
             headless=True,
             extra_args=browser_args,
         )
-        user_data_dir = cfg.get('user_data_dir')
-        if user_data_dir:
+        user_data_dir_cfg = cfg.get('user_data_dir')
+        if user_data_dir_cfg:
+            udd = _resolve_to_project(user_data_dir_cfg, self._project_root)
+            udd.mkdir(parents=True, exist_ok=True)
             browser_cfg_kwargs['use_managed_browser'] = True
-            browser_cfg_kwargs['user_data_dir'] = user_data_dir
+            browser_cfg_kwargs['user_data_dir'] = str(udd)
         browser_cfg = BrowserConfig(**browser_cfg_kwargs)
 
         schema = {
@@ -157,6 +167,14 @@ class Crawl4AiFallback:
         meta = self._llm_extractor.extract(fit_md, source_url=url, trace=trace)
         trace.steps.append(_one_off_step('llm', t0, 'hit' if (meta and meta.is_valid()) else 'miss'))
         return meta
+
+
+def _resolve_to_project(value: str, project_root: Path) -> Path:
+    """Resolve a config path: absolute paths kept; relative resolved to project."""
+    p = Path(value)
+    if p.is_absolute():
+        return p
+    return (project_root / p).resolve()
 
 
 def _fit_md_or_raw(result) -> Optional[str]:
