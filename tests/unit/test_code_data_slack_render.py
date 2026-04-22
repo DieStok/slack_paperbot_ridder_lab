@@ -19,6 +19,33 @@ def _base_meta(**extra) -> PaperMetadata:
     )
 
 
+def test_compact_layout_no_header_or_dividers():
+    """Regression: the old layout emitted '📄 Research Paper' header +
+    divider + standalone authors block + another divider before citation.
+    The stacked chrome plus multiple short blocks triggered Slack's
+    message-level 'Show more' collapse. Compact layout drops all of it.
+    """
+    blocks = format_as_blocks(_base_meta())
+    # No header blocks — title lives in a section.
+    assert not any(b.get('type') == 'header' for b in blocks)
+    # No dividers — structure comes from section content alone.
+    assert not any(b.get('type') == 'divider' for b in blocks)
+
+
+def test_compact_layout_section_sizes_under_threshold():
+    """Empirical Slack UI threshold for per-section 'Show more' sits around
+    700-800 chars in desktop, lower on mobile. Every block must stay under
+    700 for the default abstract shape.
+    """
+    meta = _base_meta()
+    meta.abstract = ("We present a method. " * 25).strip()   # ~525 chars
+    blocks = format_as_blocks(meta)
+    for b in blocks:
+        if b.get('type') == 'section':
+            text = b['text']['text']
+            assert len(text) <= 700, f'block too long ({len(text)}): {text[:80]!r}'
+
+
 def test_no_code_data_section_when_external_links_empty():
     blocks = format_as_blocks(_base_meta())
     texts = ' '.join(b.get('text', {}).get('text', '') for b in blocks)

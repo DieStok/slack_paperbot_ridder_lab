@@ -29,54 +29,53 @@ def format_as_blocks(
     Returns:
         List of Slack Block Kit block dicts
     """
+    # Compact layout: fewer blocks + shorter per-section text so Slack doesn't
+    # hide anything behind "Show more". Structure:
+    #   [section]  "📄 *Title*  ·  _Authors (Year)_"
+    #   [section]  "📝 _abstract_"         (split into N blocks if long)
+    #   [section]  "🔗 Links: • DOI • arXiv • Source"
+    #   [section]  "🔧 Code & Data …"        (only when non-empty; may be 2 blocks)
+    #   [section]  "*📚 Citation (APA 7th)* ```…```"
+    #   [context]  ":stopwatch: Resolved via …"   (diagnostic_output: true only)
     blocks = []
-    
-    # Header
-    blocks.append(create_header("📄 Research Paper"))
-    
-    # Divider
-    blocks.append(create_divider())
-    
-    # Title (large, bold)
+
+    # Title + authors on ONE line — removes the old "📄 Research Paper" header
+    # + divider + standalone authors block (three blocks of chrome, nothing
+    # else). Mirrors the multipaper `compact` renderer's title-line style.
+    head_parts = []
     if metadata.title:
-        blocks.append(create_section(f"*{metadata.title}*"))
-    
-    # Authors
+        head_parts.append(f"📄  *{metadata.title}*")
     if metadata.authors:
         authors_text = format_authors_short(metadata.authors, max_display=4)
         year = extract_year(metadata)
         if year:
             authors_text = f"{authors_text} ({year})"
-        blocks.append(create_section(f"👥 {authors_text}"))
-    
+        head_parts.append(f"_{authors_text}_")
+    if head_parts:
+        blocks.append(create_section('  ·  '.join(head_parts)))
+
     # Abstract — never truncate. Split long abstracts across multiple section
-    # blocks so Slack doesn't collapse them behind a "Show more" button.
-    # Per Slack's UI heuristics, sections under ~900 chars render in full;
-    # anything longer gets a disclosure affordance. We split on paragraph
-    # boundaries first, then on sentence boundaries, to keep readability.
+    # blocks so Slack doesn't collapse any single one behind "Show more". Each
+    # chunk caps at ~500 chars (tight enough for every Slack client we've
+    # seen to render in full).
     if metadata.abstract:
         blocks.extend(_format_abstract_blocks(metadata.abstract))
-    
-    # Links section
+
+    # Links — one section, inline bullets.
     links = build_links_section(metadata)
     if links:
         blocks.append(create_section(links))
-    
-    # Divider before citation
-    blocks.append(create_divider())
-    
-    # Code & Data section (plan: 2026-04-22-feat-code-data-link-enrichment)
-    # Only appears when the CodeDataEnricher populated external_links.
+
+    # Code & Data section (only when the enricher found links).
     code_data_blocks = _format_code_data_section(metadata)
     if code_data_blocks:
-        blocks.append(create_divider())
         blocks.extend(code_data_blocks)
 
-    # APA Citation
+    # Citation — fold the label into the same section as the code block so
+    # Slack treats them as one visual unit. One block instead of two.
     citation = format_apa_citation(metadata)
     if citation:
-        blocks.append(create_section("*📚 Citation (APA 7th)*"))
-        blocks.append(create_section(f"```{citation}```"))
+        blocks.append(create_section(f"*📚 Citation (APA 7th)*\n```{citation}```"))
 
     # Diagnostics footer (opt-in via config.diagnostic_output)
     diag_elems = _diagnostics_elements(trace)
@@ -98,7 +97,10 @@ def _format_abstract_blocks(abstract: str) -> List[Dict[str, Any]]:
     threshold is lower and UI-dependent; staying under ~900 chars per chunk
     empirically avoids the collapse.
     """
-    CHUNK_SOFT = 850          # keep rendered text below this per block
+    # Empirical Slack thresholds: long sections show "Show more" around
+    # ~700-800 chars in the desktop client, lower on mobile. 500 chars soft
+    # keeps every client happy and still fits typical abstracts in ≤4 blocks.
+    CHUNK_SOFT = 500
     CHUNK_HARD = 2900         # never exceed this per block (Slack limit 3000)
 
     text = abstract.strip()
