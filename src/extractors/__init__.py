@@ -49,7 +49,14 @@ def _build_extractor() -> DoiResolverExtractor:
     """Wire up the full chain from config.yaml. Called lazily."""
     cfg = get_config()
     ext = cfg.get('extractors') or {}
-    mailto = ext.get('contact_mailto') or os.getenv('CONTACT_MAILTO') or 'noreply@example.invalid'
+    # Env var wins over config.yaml so the committed placeholder
+    # (`YOUR_EMAIL_HERE@PROVIDER.COM`) can be overridden locally without
+    # touching the tracked config file. Populate CONTACT_MAILTO in config/.env.
+    mailto = (
+        os.getenv('CONTACT_MAILTO')
+        or ext.get('contact_mailto')
+        or 'noreply@example.invalid'
+    )
 
     cr_cfg = ext.get('crossref') or {}
     ncbi_cfg = ext.get('ncbi') or {}
