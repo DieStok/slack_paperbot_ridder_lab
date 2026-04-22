@@ -42,6 +42,8 @@ logs/*.log
 # State files (keep directory, ignore contents)
 data/*.json
 data/upgrade_cache/
+data/link_cache/
+data/dispatcher.lock
 
 # Dry-run artifacts (plan 2026-04-22-feat-doi-first-extractor-chain)
 dry_runs/
