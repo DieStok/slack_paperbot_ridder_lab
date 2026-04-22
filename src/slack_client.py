@@ -76,6 +76,43 @@ def fetch_recent_messages(
         return []
 
 
+def fetch_message_by_ts(ts: str) -> Optional[Dict[str, Any]]:
+    """Fetch a single parent message by its ``ts`` from the configured channel.
+
+    Used by the per-message worker (``run.py --only-parent-ts TS``) so that
+    the sbatch job can pull authoritative message text directly from Slack
+    without needing the dispatcher to serialize it onto disk.
+
+    Returns the message dict on hit, or ``None`` if the message isn't in the
+    channel's history (deleted, wrong channel, etc.).
+
+    Implementation: calls ``conversations.history`` with ``oldest=latest=ts,
+    inclusive=True, limit=1``. That narrow window deterministically returns
+    only the requested message.
+    """
+    logger = get_logger()
+    client = get_client()
+    channel_id = get_slack_channel_id()
+    try:
+        result = client.conversations_history(
+            channel=channel_id,
+            oldest=ts,
+            latest=ts,
+            inclusive=True,
+            limit=1,
+        )
+    except SlackApiError as e:
+        logger.error(f"Error fetching message {ts}: {e.response['error']}")
+        return None
+
+    messages = result.get('messages') or []
+    for m in messages:
+        if m.get('ts') == ts:
+            return m
+    logger.warning(f"Message ts={ts} not found in channel history")
+    return None
+
+
 def should_process_message(message: Dict[str, Any]) -> bool:
     """
     Determine if a message should be processed.

@@ -57,6 +57,10 @@ class PostLog:
     lookback_hours: int
     entries: List[_Entry] = field(default_factory=list)
     upgrades: list = field(default_factory=list)
+    # Optional — when a worker processes exactly one parent, its post-log
+    # filename is suffixed with the parent ts so concurrent workers don't
+    # clobber each other's artifacts.
+    parent_ts: Optional[str] = None
 
     def record(
         self,
@@ -105,7 +109,12 @@ class PostLog:
             return None
 
         stamp = datetime.now().strftime('%Y-%m-%d-%H%M')
-        out_path = out_dir / f'{stamp}.html'
+        if self.parent_ts:
+            # Normalize Slack ts ("1776849093.370819") → safe filename stem.
+            safe_ts = self.parent_ts.replace('.', '_')
+            out_path = out_dir / f'{stamp}-{safe_ts}.html'
+        else:
+            out_path = out_dir / f'{stamp}.html'
 
         cards: List[str] = []
         for e in self.entries:

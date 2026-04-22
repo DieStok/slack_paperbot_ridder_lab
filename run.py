@@ -37,6 +37,10 @@ def _parse_argv() -> argparse.Namespace:
                         'dedup via state.processed_messages still prevents double-posting.')
     p.add_argument('--open', action='store_true',
                    help='Open dry-run HTML artifact in a browser when it finishes (dry-run only).')
+    p.add_argument('--only-parent-ts', metavar='TS', default=None,
+                   help='Worker mode (SLURM): process exactly this parent-message timestamp '
+                        'and exit. Used by the dispatcher when it sbatches one job per '
+                        'message. Mutually exclusive with --dry-run.')
     return p.parse_args()
 
 
@@ -49,9 +53,19 @@ def main():
         # through explicitly. Env var is the simplest thread-through.
         os.environ['LOOKBACK_HOURS_OVERRIDE'] = str(args.lookback_hours)
 
+    if args.dry_run and args.only_parent_ts:
+        print('error: --dry-run and --only-parent-ts are mutually exclusive',
+              file=sys.stderr)
+        sys.exit(2)
+
     if args.dry_run:
         from src.bot import main_dry_run
         sys.exit(main_dry_run(lookback_hours=args.lookback_hours, open_browser=args.open))
+
+    if args.only_parent_ts:
+        from src.bot import main_worker
+        main_worker(args.only_parent_ts)
+        return
 
     from src.bot import main as bot_main
     bot_main()
