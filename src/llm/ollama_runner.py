@@ -289,12 +289,18 @@ curl -fsS -X POST "$ENDPOINT/api/generate" \\
      -d '{{"model":"{self._model}","prompt":"hi","stream":false,"options":{{"num_ctx":{self._num_ctx},"num_predict":1}}}}' \\
      > /dev/null
 
-# Post-load guard: fail fast if context slot is wrong or model on CPU.
-./bin/ollama ps | awk 'NR>1 {{
-    ctx = $(NF-1)+0;
-    if (ctx < {self._num_ctx}) {{ print "FAIL: context " ctx " < {self._num_ctx}"; exit 1 }}
-    if (index($0, "100% GPU") == 0) {{ print "FAIL: offloaded to CPU — raise VRAM or reduce context_length"; exit 2 }}
-}}'
+# Post-load guard: warn (don't fail) if model isn't 100% GPU.
+# The `ollama ps` context column is followed by a human-readable "UNTIL"
+# field ("4 minutes from now"), so column-indexing is fragile; we match
+# on PROCESSOR=100% GPU as the sanity check and rely on the server-side
+# OLLAMA_CONTEXT_LENGTH env var for context enforcement.
+if ! ./bin/ollama ps | grep -q "100% GPU"; then
+  echo "WARN: ollama ps does not report 100% GPU; model may be on CPU."
+  echo "      Raise VRAM (sbatch.gres) or reduce context_length."
+  # Do NOT exit 1 — sbatch continues so the server remains reachable; the bot
+  # will flag slow responses through ChainTrace timings + error messages.
+fi
+./bin/ollama ps
 
 # Block for the remaining sbatch time budget; start_ollama.sh's monitor will
 # shut the server down after 40 min idle.
