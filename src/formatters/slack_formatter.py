@@ -293,13 +293,41 @@ def build_links_section(metadata: PaperMetadata) -> str:
         links.append(f"• *arXiv:* <https://arxiv.org/abs/{metadata.arxiv_id}|{metadata.arxiv_id}>")
     
     if metadata.url and not metadata.arxiv_id:
-        # Don't duplicate if we already have arxiv link
-        links.append(f"• *Paper:* <{metadata.url}|View on {metadata.publisher}>")
+        # Don't duplicate if we already have arxiv link. When `publisher` is
+        # empty fall back to the URL's registrable domain so we never render
+        # a dangling `View on ` (with trailing space). If neither a publisher
+        # nor a parseable domain is available, drop the bullet entirely.
+        if metadata.publisher:
+            label = f"View on {metadata.publisher}"
+        else:
+            domain = _domain_of(metadata.url)
+            label = f"View on {domain}" if domain else ""
+        if label:
+            links.append(f"• *Paper:* <{metadata.url}|{label}>")
     
     if links:
         return "🔗 *Links*\n" + "\n".join(links)
     
     return ""
+
+
+def _domain_of(url: str) -> str:
+    """Return the URL's host stripped of a leading 'www.'.
+
+    Used as a fallback label for the 'View on <publisher>' bullet when
+    PaperMetadata has no `publisher` set. Returns '' on unparseable input —
+    caller should then omit the bullet.
+    """
+    if not url:
+        return ""
+    from urllib.parse import urlparse
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:                           # noqa: BLE001
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    return host
 
 
 def truncate_text(text: str, max_length: int = 500) -> str:
