@@ -196,7 +196,10 @@ fallback:
     # Null => OllamaRunner auto-discovers (cached in endpoint_state_file).
     ollama_endpoint: null
     endpoint_state_file: "data/ollama_endpoint.txt"
-    ollama_scripts_dir: "/hpc/compgen/projects/ollama/ollama_run/analysis/dstoker"
+    # Path to your project-local Ollama install (contains start_ollama.sh,
+    # bin/ollama, models/). Set for your own HPC account — do NOT commit a
+    # working value here. Env var OLLAMA_SCRIPTS_DIR wins at runtime.
+    ollama_scripts_dir: "/path/to/your/ollama/install"
     # Context window — 128k so full-page markdown from crawl4ai never truncates.
     # KV cache at 128k with q8_0 quantization is ~13-18 GB on top of weights,
     # which is why sbatch.mem + GPU VRAM below are sized for A100/H100-class.

@@ -1,7 +1,7 @@
 ---
 title: sbatch-per-message worker — move paper resolution off the submit node
 type: feat
-status: active
+status: completed
 date: 2026-04-22
 origin: docs/brainstorms/2026-04-22-sbatch-per-message-worker-brainstorm.md
 ---

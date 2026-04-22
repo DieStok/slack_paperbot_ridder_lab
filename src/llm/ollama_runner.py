@@ -56,7 +56,14 @@ class OllamaRunner:
         self._project_root = project_root
         self._endpoint_cfg = cfg.get('ollama_endpoint')  # may be None → auto-discover
         self._state_file = project_root / cfg.get('endpoint_state_file', 'data/ollama_endpoint.txt')
-        self._scripts_dir = Path(cfg['ollama_scripts_dir'])
+        # Env var wins over the config value so the committed placeholder
+        # (`/path/to/your/ollama/install`) can be overridden locally
+        # without touching the tracked config file. Populate
+        # OLLAMA_SCRIPTS_DIR in config/.env.
+        import os as _os
+        self._scripts_dir = Path(
+            _os.getenv('OLLAMA_SCRIPTS_DIR') or cfg['ollama_scripts_dir']
+        )
         self._model = cfg['model']
         self._num_ctx = int(cfg.get('context_length', 128000))
         self._kv_cache_type = cfg.get('kv_cache_type', 'q8_0')

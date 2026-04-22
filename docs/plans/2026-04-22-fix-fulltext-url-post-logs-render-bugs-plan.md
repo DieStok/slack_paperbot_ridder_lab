@@ -1,7 +1,7 @@
 ---
 title: Full-text URL rewrite + local post logs + render bugfixes
 type: fix
-status: active
+status: completed
 date: 2026-04-22
 origin: docs/brainstorms/2026-04-22-fulltext-url-rewrite-and-post-logs-brainstorm.md
 ---
