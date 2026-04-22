@@ -29,14 +29,42 @@ from ._base import LinkSource
 
 _ARXIV_PDF_RE = re.compile(r'^(https?://arxiv\.org)/pdf/([^/?#]+?)(?:\.pdf)?(?:[?#].*)?$', re.I)
 
+# bioRxiv/medRxiv landing URLs (e.g. /content/10.1101/...v1) show only the
+# abstract; the body (including the Data-and-Code-Availability section where
+# GitHub/Zenodo/storage URLs live) is under /content/10.1101/...v1.full.
+# The regex captures the stem up to the version suffix so we can append `.full`.
+_BIORXIV_FULL_RE = re.compile(
+    r'^(?P<stem>https?://(?:www\.)?(?:biorxiv|medrxiv)\.org/content/10\.\d+/[^/?#]+?)'
+    r'(?P<ext>\.full(?:\.pdf)?)?'
+    r'(?P<rest>[?#].*)?$',
+    re.I,
+)
+
 
 def _normalize_url_for_fetch(url: str) -> str:
-    """arxiv.org/pdf/<id> points at a PDF that chromium can't render; rewrite
-    to the abs page so crawl4ai gets actual HTML to scan."""
+    """Rewrite paper URLs that chromium can't usefully render into an HTML
+    page that carries the content we actually need to scan for code/data links.
+
+    Rules, applied first-match:
+      - ``arxiv.org/pdf/<id>``  → ``arxiv.org/abs/<id>``
+        (PDFs don't render in chromium.)
+      - ``bio/medrxiv.org/content/<doi>v<n>`` → ``...v<n>.full``
+        (Landing page is abstract-only; body lives at `.full`.)
+        Already-`.full` URLs pass through unchanged. `.full.pdf` is normalized
+        to `.full` (HTML variant).
+    Any URL that doesn't match a rule is returned verbatim.
+    """
     m = _ARXIV_PDF_RE.match(url)
-    if not m:
-        return url
-    return f'{m.group(1)}/abs/{m.group(2)}'
+    if m:
+        return f'{m.group(1)}/abs/{m.group(2)}'
+
+    m = _BIORXIV_FULL_RE.match(url)
+    if m:
+        stem = m.group('stem')
+        rest = m.group('rest') or ''
+        return f'{stem}.full{rest}'
+
+    return url
 
 
 class Crawl4AiPageSource(LinkSource):
