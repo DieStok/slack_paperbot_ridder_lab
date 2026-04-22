@@ -84,3 +84,4 @@ htmlcov/
 .claude/settings.json
 .claude/settings.local.json
 !.claude/skills/
+!.claude/plugins/

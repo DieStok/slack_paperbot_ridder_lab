@@ -282,7 +282,9 @@ See also [`design_decisions_and_rationale.md`](design_decisions_and_rationale.md
 - [`docs/plans/`](docs/plans/) — dated feature plans (living design docs)
 - [`docs/brainstorms/`](docs/brainstorms/) — WHAT-to-build conversations
 - [`docs/research/`](docs/research/) — verbatim research reports from deepen-plan passes
+- [`docs/solutions/`](docs/solutions/) — structured records of solved problems, per `/ce:compound`
 - [`docs/diagrams/`](docs/diagrams/) — mermaid architecture renders
+- [`.claude/plugins/compound-engineering/`](.claude/plugins/compound-engineering/) — vendored snapshot (v2.38.1) of the compound-engineering plugin that produced the plans / brainstorms / solutions. See [`VENDORED.md`](.claude/plugins/compound-engineering/VENDORED.md) for provenance.
 
 ---
 
