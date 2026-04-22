@@ -108,6 +108,8 @@ def run_dry_run(
             continue
 
         permalink = _safe_permalink(slack, channel_id, ts)
+        # Mirror the live run's cap so the "would post" count is accurate.
+        cap = int(cfg.get('slack', {}).get('max_papers_per_post', 10))
         # Multi-paper posts get one card per paper, preserving source order.
         # Each card shares the ts/parent preview so the grouping is visible.
         for i, (meta, trace) in enumerate(results, start=1):
@@ -115,11 +117,27 @@ def run_dry_run(
             parent_preview = text[:260]
             if len(results) > 1:
                 parent_preview = f"[paper {i}/{len(results)}] " + parent_preview
+            over_cap = (len(results) > 1 and i > cap)
+            if over_cap:
+                skipped += 1
+                print(_table_row(
+                    ' ' * len(ts),
+                    f'   \u21b3 paper {i}/{len(results)}',
+                    'capped', False,
+                    (meta.title[:50] + '  (over cap)') if (meta and meta.title) else None,
+                ))
+                cards_html_parts.append(render_card(
+                    message_ts=ts, message_permalink=permalink,
+                    parent_text_preview=parent_preview,
+                    meta=meta, trace=trace, would_post=False,
+                    skip_reason=f'over max_papers_per_post={cap}',
+                ))
+                continue
             if meta is not None and meta.is_valid():
                 would_post += 1
                 print(_table_row(
                     ts if i == 1 else ' ' * len(ts),
-                    parent_preview[:60] if i == 1 else f'   ↳ paper {i}/{len(results)}',
+                    parent_preview[:60] if i == 1 else f'   \u21b3 paper {i}/{len(results)}',
                     trace.producing_step or '?', True, meta.title,
                 ))
                 cards_html_parts.append(render_card(
@@ -131,7 +149,7 @@ def run_dry_run(
                 skipped += 1
                 print(_table_row(
                     ts if i == 1 else ' ' * len(ts),
-                    parent_preview[:60] if i == 1 else f'   ↳ paper {i}/{len(results)}',
+                    parent_preview[:60] if i == 1 else f'   \u21b3 paper {i}/{len(results)}',
                     'resolve-fail', False,
                 ))
                 cards_html_parts.append(render_card(
