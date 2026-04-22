@@ -16,9 +16,13 @@ Backwards-compat:
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import os
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .diagnostics import ChainTrace
@@ -32,9 +36,11 @@ from .slack_client import (
     should_process_message,
     test_connection,
 )
+from .slurm import scancel, submit_worker
 from .state import StateManager
 from .upgrades import UpgradeChecker
 from .url_processor import process_message
+from .url_processor import get_all_paper_urls
 from .utils.config_loader import (
     get_config,
     get_log_backup_count,
@@ -45,6 +51,9 @@ from .utils.config_loader import (
     get_slack_channel_id,
 )
 from .utils.logger import get_logger, setup_logger
+
+
+DEFAULT_DISPATCHER_LOCK = 'data/dispatcher.lock'
 
 
 # ------------------------------------------------------------------ #
@@ -126,7 +135,196 @@ def _process_one_message(
 
 
 # ------------------------------------------------------------------ #
-# Legacy path — keeps run.py working pre-Phase-3
+# Dispatcher — submit-node mode. One sbatch per eligible parent.
+# ------------------------------------------------------------------ #
+
+
+@contextmanager
+def _dispatcher_lock(lock_path: Path):
+    """Advisory flock on the dispatcher lock file.
+
+    Yields True when this process holds the lock, False when another
+    dispatcher is already running (in which case the caller should exit 0).
+    The lock is released on context exit regardless of outcome.
+    """
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            if e.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+                yield False
+                return
+            raise
+        try:
+            yield True
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
+def run_dispatcher() -> int:
+    """Submit-node entry point. Fetches new Slack messages; for each
+    parent with paper URLs that isn't already ``done``/``in_flight``,
+    claims the entry and submits one sbatch worker job.
+
+    Never runs chromium, resolvers, or ``process_message`` bodies — that
+    is the worker's job on a compute node.
+    """
+    logger = get_logger()
+    logger.info('=' * 60)
+    logger.info('Starting Paper Bot DISPATCHER')
+    logger.info(f'Time: {datetime.utcnow().isoformat()}Z')
+    logger.info('=' * 60)
+
+    cfg = get_config()
+    project_root = get_project_root()
+    lock_path = project_root / (
+        (cfg.get('dispatcher') or {}).get('lock_file', DEFAULT_DISPATCHER_LOCK)
+    )
+
+    with _dispatcher_lock(lock_path) as acquired:
+        if not acquired:
+            logger.info('dispatcher already running (flock held); exiting')
+            return 0
+        return _dispatch_inner(cfg=cfg, project_root=project_root)
+
+
+def _dispatch_inner(*, cfg: dict, project_root: Path) -> int:
+    """Inner dispatcher body — assumes the flock is already held."""
+    logger = get_logger()
+
+    if not test_connection():
+        logger.error('Failed to connect to Slack. Exiting.')
+        return 1
+
+    state = StateManager()
+
+    # Stale-reclaim first. For each reclaimed entry, scancel the stale
+    # job (best-effort): if it's still queued it would double-post on top
+    # of the new sbatch we're about to submit.
+    grace = _grace_delta(cfg)
+    reclaimed = state.reclaim_stale(grace=grace)
+    for _ts, old_jid in reclaimed:
+        if old_jid:
+            scancel(old_jid)
+
+    # Decide the fetch window.
+    lookback_override_s = os.getenv('LOOKBACK_HOURS_OVERRIDE')
+    if lookback_override_s:
+        try:
+            hours = int(lookback_override_s)
+            oldest_ts = str((datetime.utcnow() - timedelta(hours=hours)).timestamp())
+            logger.info(
+                f'Dispatcher with --lookback-hours={hours} override '
+                '(state.last_oldest_ts ignored for this fire; already-processed '
+                'messages still skipped via dedup)'
+            )
+        except ValueError:
+            logger.warning(f'Invalid LOOKBACK_HOURS_OVERRIDE={lookback_override_s!r}; ignoring')
+            oldest_ts = state.get_oldest_ts()
+    else:
+        oldest_ts = state.get_oldest_ts()
+
+    if oldest_ts:
+        logger.info(f'Fetching messages newer than ts={oldest_ts}')
+    else:
+        logger.info('First fire — fetching recent messages based on lookback config')
+
+    messages = fetch_recent_messages(oldest_ts=oldest_ts)
+    if not messages:
+        logger.info('No new messages to process')
+        state.set_last_run()
+        return 0
+
+    messages_sorted = sorted(messages, key=lambda m: float(m.get('ts', 0)))
+    newest_ts: Optional[str] = None
+
+    submitted = 0
+    skipped_existing = 0
+    skipped_no_urls = 0
+    submit_failures = 0
+
+    for message in messages_sorted:
+        ts = message.get('ts', '')
+        if not ts:
+            continue
+        if newest_ts is None or float(ts) > float(newest_ts):
+            newest_ts = ts
+
+        if not should_process_message(message):
+            # Mark filtered-out messages done so the dispatcher doesn't
+            # rescan them on every fire (same behavior as run_bot).
+            state.mark_done(ts)
+            continue
+
+        # Already handled (done) or actively running (in_flight, non-stale)?
+        if state.is_processed(ts):
+            skipped_existing += 1
+            continue
+
+        entry = state._raw()['messages'].get(ts)
+        if entry is not None and entry.get('state') == 'in_flight':
+            skipped_existing += 1
+            continue
+
+        text = message.get('text') or ''
+        urls = get_all_paper_urls(text) or []
+        if not urls:
+            state.mark_done(ts)       # nothing to do; remember so we don't rescan
+            skipped_no_urls += 1
+            continue
+
+        # Eligible. Claim → submit_worker → record jobid.
+        claimed = state.claim(ts)
+        if not claimed:                                 # race guard (flock should prevent this)
+            logger.info(f'dispatcher: lost race on parent_ts={ts}; skipping')
+            continue
+        try:
+            jobid = submit_worker(ts, cfg=cfg, project_root=project_root)
+        except Exception as e:                          # noqa: BLE001
+            logger.warning(f'dispatcher: submit_worker({ts}) failed: {e}')
+            state.release(ts)
+            submit_failures += 1
+            continue
+        state.set_job_id(ts, jobid)
+        submitted += 1
+        logger.info(f'dispatcher: submitted worker for ts={ts} jobid={jobid} ({len(urls)} url(s))')
+
+    if newest_ts:
+        state.set_oldest_ts(newest_ts)
+    state.set_last_run()
+
+    logger.info('=' * 60)
+    logger.info('Dispatcher complete')
+    logger.info(f'Messages scanned: {len(messages)}')
+    logger.info(f'Submitted: {submitted}')
+    logger.info(f'Skipped (already handled): {skipped_existing}')
+    logger.info(f'Skipped (no paper URLs): {skipped_no_urls}')
+    if reclaimed:
+        logger.info(f'Stale in-flight entries reclaimed: {len(reclaimed)}')
+    if submit_failures:
+        logger.warning(f'sbatch submissions failed: {submit_failures}')
+    logger.info('=' * 60)
+    return 0 if submit_failures == 0 else 2
+
+
+def _grace_delta(cfg: dict) -> timedelta:
+    """Reclaim window = ``slurm.worker.time_min`` + ``grace_extra_min``."""
+    slurm_cfg = (cfg or {}).get('slurm') or {}
+    wcfg = slurm_cfg.get('worker') or {}
+    time_min = int(wcfg.get('time_min', 20))
+    extra = int(wcfg.get('grace_extra_min', 5))
+    return timedelta(minutes=time_min + extra)
+
+
+# ------------------------------------------------------------------ #
+# Legacy path — kept for --lookback-hours one-off backfills
 # ------------------------------------------------------------------ #
 
 
@@ -343,8 +541,7 @@ def _check_upgrades_non_fatal():
 
 
 def main() -> None:
-    """Console script entry — live cron path (currently ``run_bot``; will
-    become ``run_dispatcher`` in Phase 3)."""
+    """Console script entry — live cron path = dispatcher mode."""
     logger = setup_logger(
         name='paper_bot',
         level=get_log_level(),
@@ -353,7 +550,7 @@ def main() -> None:
         backup_count=get_log_backup_count(),
     )
     try:
-        exit_code = run_bot()
+        exit_code = run_dispatcher()
         sys.exit(exit_code)
     except KeyboardInterrupt:
         logger.info('Interrupted by user')
