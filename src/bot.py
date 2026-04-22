@@ -1,155 +1,193 @@
-"""Main bot entry point - orchestrates the paper extraction pipeline."""
+"""Bot orchestrator — live cron path + dry-run path.
+
+Entry points:
+  `main()`           — live run; fetches messages, resolves, posts, updates state
+  `main_dry_run(..)` — dry-run; resolves but never posts; writes HTML artifact
+"""
+
+from __future__ import annotations
 
 import sys
 from datetime import datetime
-from typing import List, Dict, Any
+from typing import Optional
 
-from .utils.config_loader import (
-    get_slack_channel_id,
-    get_log_level,
-    get_log_file,
-    get_log_max_size_mb,
-    get_log_backup_count,
-)
-from .utils.logger import setup_logger, get_logger
+from .diagnostics import ChainTrace
 from .slack_client import (
     fetch_recent_messages,
-    should_process_message,
     post_paper_response,
+    should_process_message,
     test_connection,
 )
-from .url_processor import process_message
 from .state import StateManager
+from .upgrades import UpgradeChecker
+from .url_processor import process_message_with_trace
+from .utils.config_loader import (
+    get_config,
+    get_log_backup_count,
+    get_log_file,
+    get_log_level,
+    get_log_max_size_mb,
+    get_project_root,
+    get_slack_channel_id,
+)
+from .utils.logger import get_logger, setup_logger
 
 
 def run_bot() -> int:
-    """
-    Main bot execution function.
-    
-    1. Connects to Slack
-    2. Fetches recent messages
-    3. Processes new messages for paper links
-    4. Posts responses for found papers
-    5. Updates state
-    
-    Returns:
-        Exit code (0 for success, 1 for error)
+    """Live run: scan new messages, resolve papers, post threaded replies, advance state.
+
+    Returns exit code (0 success, 1 error).
     """
     logger = get_logger()
-    logger.info("=" * 60)
-    logger.info("Starting Paper Bot run")
-    logger.info(f"Time: {datetime.utcnow().isoformat()}Z")
-    logger.info("=" * 60)
-    
-    # Test Slack connection
+    logger.info('=' * 60)
+    logger.info('Starting Paper Bot run')
+    logger.info(f'Time: {datetime.utcnow().isoformat()}Z')
+    logger.info('=' * 60)
+
     if not test_connection():
-        logger.error("Failed to connect to Slack. Exiting.")
+        logger.error('Failed to connect to Slack. Exiting.')
         return 1
-    
-    # Initialize state manager
+
     state = StateManager()
-    
-    # Get the timestamp to fetch messages from
+
     oldest_ts = state.get_oldest_ts()
     if oldest_ts:
-        logger.info(f"Fetching messages newer than ts={oldest_ts}")
+        logger.info(f'Fetching messages newer than ts={oldest_ts}')
     else:
-        logger.info("First run - fetching recent messages based on lookback config")
-    
-    # Fetch recent messages
+        logger.info('First run - fetching recent messages based on lookback config')
+
     messages = fetch_recent_messages(oldest_ts=oldest_ts)
-    
     if not messages:
-        logger.info("No new messages to process")
+        logger.info('No new messages to process')
         state.set_last_run()
         return 0
-    
-    # Track newest message for next run
-    newest_ts = None
-    
-    # Process messages (oldest first for chronological order)
+
     messages_sorted = sorted(messages, key=lambda m: float(m.get('ts', 0)))
-    
+    channel_id = get_slack_channel_id()
+
+    # One upgrade check per run (cheap — cached 24h). Result threaded into each trace.
+    upgrades = _check_upgrades_non_fatal()
+
     papers_found = 0
     papers_posted = 0
-    
-    channel_id = get_slack_channel_id()
-    
+    newest_ts: Optional[str] = None
+
     for message in messages_sorted:
         ts = message.get('ts', '')
-        
-        # Update newest timestamp
         if newest_ts is None or float(ts) > float(newest_ts):
             newest_ts = ts
-        
-        # Skip if already processed
+
         if state.is_processed(ts):
-            logger.debug(f"Skipping already processed message: {ts}")
+            logger.debug(f'Skipping already processed message: {ts}')
             continue
-        
-        # Check if message should be processed
+
         if not should_process_message(message):
             state.mark_processed(ts)
             continue
-        
+
         text = message.get('text', '')
-        logger.debug(f"Processing message {ts}: {text[:50]}...")
-        
-        # Try to extract paper metadata
-        metadata = process_message(text)
-        
+        logger.debug(f'Processing message {ts}: {text[:50]}...')
+
+        trace = ChainTrace(url='')
+        trace.upgrades_available = upgrades
+        metadata, trace = process_message_with_trace(text)
+        # process_message_with_trace returns a fresh trace — re-attach upgrades.
+        trace.upgrades_available = upgrades
+
         if metadata and metadata.is_valid():
             papers_found += 1
-            logger.info(f"Found paper: {metadata.title}")
-            
-            # Post response
-            if post_paper_response(channel_id, ts, metadata):
+            logger.info(f'Found paper: {metadata.title}')
+            if post_paper_response(channel_id, ts, metadata, trace=trace):
                 papers_posted += 1
-        
-        # Mark as processed regardless of outcome
+
         state.mark_processed(ts)
-    
-    # Update state for next run
+
     if newest_ts:
         state.set_oldest_ts(newest_ts)
     state.set_last_run()
-    
-    # Summary
-    logger.info("=" * 60)
-    logger.info("Run complete")
-    logger.info(f"Messages processed: {len(messages)}")
-    logger.info(f"Papers found: {papers_found}")
-    logger.info(f"Responses posted: {papers_posted}")
-    logger.info("=" * 60)
-    
+
+    logger.info('=' * 60)
+    logger.info('Run complete')
+    logger.info(f'Messages processed: {len(messages)}')
+    logger.info(f'Papers found: {papers_found}')
+    logger.info(f'Responses posted: {papers_posted}')
+    if upgrades:
+        logger.info(f'Upgrades available: {len(upgrades)} — see dry-run HTML for details')
+    logger.info('=' * 60)
     return 0
 
 
-def main():
-    """
-    Main entry point with logging setup.
-    
-    Called by the console script or run.py.
-    """
-    # Set up logging
+def _check_upgrades_non_fatal():
+    """Run upgrade check if enabled; silently return [] on any error."""
+    cfg = get_config()
+    dcfg = cfg.get('diagnostics', {}).get('upgrade_checks', {})
+    if not dcfg.get('enabled', True):
+        return []
+    try:
+        checker = UpgradeChecker(
+            cache_dir=get_project_root() / 'data' / 'upgrade_cache',
+            cache_ttl_s=dcfg.get('cache_ttl_seconds', 86400),
+            network_timeout_s=dcfg.get('network_timeout_s', 5),
+        )
+        return checker.check_all()
+    except Exception as e:                     # noqa: BLE001
+        get_logger().info(f'[upgrades] check failed (non-fatal): {e}')
+        return []
+
+
+# ------------------------------------------------------------------ #
+# Entry points
+# ------------------------------------------------------------------ #
+
+
+def main() -> None:
+    """Console script entry — live cron path."""
     logger = setup_logger(
-        name="paper_bot",
+        name='paper_bot',
         level=get_log_level(),
         log_file=get_log_file(),
         max_size_mb=get_log_max_size_mb(),
         backup_count=get_log_backup_count(),
     )
-    
     try:
         exit_code = run_bot()
         sys.exit(exit_code)
     except KeyboardInterrupt:
-        logger.info("Interrupted by user")
+        logger.info('Interrupted by user')
         sys.exit(130)
-    except Exception as e:
-        logger.exception(f"Unhandled exception: {e}")
+    except Exception as e:                     # noqa: BLE001
+        logger.exception(f'Unhandled exception: {e}')
         sys.exit(1)
 
 
-if __name__ == "__main__":
+def main_dry_run(
+    *,
+    lookback_hours: Optional[int] = None,
+    open_browser: bool = False,
+) -> int:
+    """Dry-run entry. Never posts; writes HTML artifact and stdout table."""
+    setup_logger(
+        name='paper_bot',
+        level=get_log_level(),
+        log_file=get_log_file(),
+        max_size_mb=get_log_max_size_mb(),
+        backup_count=get_log_backup_count(),
+    )
+    logger = get_logger()
+    try:
+        if not test_connection():
+            logger.error('Failed to connect to Slack. Exiting.')
+            return 1
+        # Import here to avoid circular init (dryrun.report imports slack_client etc.)
+        from .dryrun import run_dry_run
+        return run_dry_run(lookback_hours=lookback_hours, open_browser=open_browser)
+    except KeyboardInterrupt:
+        logger.info('Interrupted by user')
+        return 130
+    except Exception as e:                     # noqa: BLE001
+        logger.exception(f'Unhandled exception: {e}')
+        return 1
+
+
+if __name__ == '__main__':
     main()

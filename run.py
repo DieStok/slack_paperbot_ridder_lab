@@ -1,29 +1,55 @@
 #!/usr/bin/env python3
+"""Entry script for running the paper bot via cron (or manually).
+
+Usage
+-----
+    uv run run.py                         # normal run; ignores messages >180d old
+    uv run run.py --all-messages          # process ALL messages regardless of age
+    uv run run.py --dry-run               # scan + resolve but never post; writes HTML
+    uv run run.py --dry-run --lookback-hours 48 --open
+                                          # custom lookback window, open HTML in browser
+
+Cron example (08:00, 10:00, 12:00, 14:00, 16:00, 18:00, 22:00):
+    0 8,10,12,14,16,18,22 * * * cd /path/to/slack-paper-bot && .venv/bin/python run.py
 """
-Entry script for running the paper bot via cron.
 
-Usage:
-    python run.py                  # Normal run (ignores messages > 6 months old)
-    python run.py --all-messages   # Process ALL messages regardless of age
-
-Cron example (runs at 08:00, 10:00, 12:00, 14:00, 16:00, 18:00, 22:00):
-    0 8,10,12,14,16,18,22 * * * cd /path/to/slack-paper-bot && ./run.py
-"""
-
-import sys
+import argparse
 import os
+import sys
 from pathlib import Path
 
-# Ensure the src directory is in Python path
+# Ensure the project root is on the Python path (editable install also handles this).
 project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
 
-# Check for --all-messages flag
-if '--all-messages' in sys.argv:
-    os.environ['PROCESS_ALL_MESSAGES'] = 'true'
-    sys.argv.remove('--all-messages')
 
-from src.bot import main
+def _parse_argv() -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        description='Slack Paper Bot — fetch recent messages, extract paper metadata, post or preview.'
+    )
+    p.add_argument('--all-messages', action='store_true',
+                   help='Process all messages regardless of age (overrides max_message_age_days)')
+    p.add_argument('--dry-run', action='store_true',
+                   help='Scan and resolve papers, but never post or update state; write HTML artifact.')
+    p.add_argument('--lookback-hours', type=int, default=None,
+                   help='Override initial_lookback_hours (dry-run only for now).')
+    p.add_argument('--open', action='store_true',
+                   help='Open dry-run HTML artifact in a browser when it finishes (dry-run only).')
+    return p.parse_args()
 
-if __name__ == "__main__":
+
+def main():
+    args = _parse_argv()
+    if args.all_messages:
+        os.environ['PROCESS_ALL_MESSAGES'] = 'true'
+
+    if args.dry_run:
+        from src.bot import main_dry_run
+        sys.exit(main_dry_run(lookback_hours=args.lookback_hours, open_browser=args.open))
+
+    from src.bot import main as bot_main
+    bot_main()
+
+
+if __name__ == '__main__':
     main()

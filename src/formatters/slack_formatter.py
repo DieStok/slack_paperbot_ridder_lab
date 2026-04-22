@@ -1,12 +1,23 @@
-"""Format paper metadata as Slack Block Kit messages."""
+"""Format paper metadata as Slack Block Kit messages.
+
+When `diagnostic_output: true` in config, the Block Kit output also carries a
+compact `context` block footer naming the resolution path (e.g.
+"Resolved via crossref+ncbi · 1.9s · DOI 10.1038/s41586-026-10326-9") and,
+when relevant, upgrade hints for the bot's dependencies. See
+`src/diagnostics.py::ChainTrace.short_summary()` for the line shape.
+"""
 
 from typing import Dict, List, Any, Optional
 
+from ..diagnostics import ChainTrace
 from ..models.paper_metadata import PaperMetadata
 from .citation_formatter import format_apa_citation, format_authors_short, extract_year
 
 
-def format_as_blocks(metadata: PaperMetadata) -> List[Dict[str, Any]]:
+def format_as_blocks(
+    metadata: PaperMetadata,
+    trace: Optional[ChainTrace] = None,
+) -> List[Dict[str, Any]]:
     """
     Format paper metadata as Slack Block Kit blocks.
     
@@ -56,8 +67,40 @@ def format_as_blocks(metadata: PaperMetadata) -> List[Dict[str, Any]]:
     if citation:
         blocks.append(create_section("*📚 Citation (APA 7th)*"))
         blocks.append(create_section(f"```{citation}```"))
-    
+
+    # Diagnostics footer (opt-in via config.diagnostic_output)
+    diag_elems = _diagnostics_elements(trace)
+    if diag_elems:
+        blocks.append(create_context(diag_elems))
+
     return blocks
+
+
+def _diagnostics_elements(trace: Optional[ChainTrace]) -> List[str]:
+    """Build the small-text footer strings for a ChainTrace, or [] to skip.
+
+    Honors `diagnostic_output` in config.yaml.
+    """
+    if trace is None:
+        return []
+    # Lazy import to avoid circular module-load at package import time
+    from ..utils.config_loader import get_config
+    cfg = get_config()
+    if not cfg.get('diagnostic_output', False):
+        return []
+
+    lines: List[str] = []
+    summary = trace.short_summary()
+    if summary:
+        # Prefix with a small emoji to match visual weight of the paper blocks
+        lines.append(f":stopwatch: {summary}")
+    # Surface upgrade nudges one-per-line, if any
+    for u in trace.upgrades_available:
+        lines.append(
+            f":arrow_up: `{u.package}` {u.installed_version} → {u.latest_version} "
+            f"({u.source})"
+        )
+    return lines
 
 
 def format_as_blocks_compact(metadata: PaperMetadata) -> List[Dict[str, Any]]:

@@ -120,24 +120,29 @@ def should_process_message(message: Dict[str, Any]) -> bool:
 def post_paper_response(
     channel: str,
     thread_ts: str,
-    metadata: PaperMetadata
+    metadata: PaperMetadata,
+    *,
+    trace=None,
 ) -> bool:
     """
     Post paper info as a threaded reply.
-    
+
     Args:
         channel: Channel ID
         thread_ts: Parent message timestamp (for threading)
         metadata: Paper metadata to post
-        
+        trace: Optional ChainTrace; when supplied AND `diagnostic_output: true`
+               is set in config, a small context-block footer is appended with
+               chain-step summary and any upgrade hints.
+
     Returns:
         True if posted successfully
     """
     logger = get_logger()
     client = get_client()
-    
-    # Format as Block Kit
-    blocks = format_as_blocks(metadata)
+
+    # Format as Block Kit (diagnostics footer baked in when trace + config enabled)
+    blocks = format_as_blocks(metadata, trace=trace)
     fallback_text = get_fallback_text(metadata)
     
     try:
