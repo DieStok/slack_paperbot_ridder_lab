@@ -152,6 +152,22 @@ extractors:
       osf: true
       synapse: true
 
+    # URL-level blocklist. Default list below covers:
+    #   (a) scholarly-site rendering infrastructure (dginev/ar5iv, arxiv/*),
+    #   (b) generic framework/library repos many ML papers reference but
+    #       which rarely represent the paper's own shared code
+    #       (tensorflow/*, pytorch/*, numpy/*, huggingface/transformers, …).
+    # Entries are compared case-insensitively after normalization. Leave empty
+    # to disable blocklisting entirely; extend to match what your audience
+    # finds noisy. Uncomment to override the built-in defaults; comment
+    # everything out to keep the code-module's default list.
+    # blocklist_urls:
+    #   - https://github.com/dginev/ar5iv
+    #   - https://github.com/tensorflow/tensor2tensor
+    #   - https://github.com/tensorflow/tensorflow
+    #   - https://github.com/pytorch/pytorch
+    #   - https://github.com/huggingface/transformers
+
 # Fallback tier (Phase 2): crawl4ai + local LLM via Ollama on HPC
 fallback:
   crawl4ai:

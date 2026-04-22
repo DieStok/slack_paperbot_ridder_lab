@@ -222,7 +222,34 @@ def _build_code_data_enricher(cdl_cfg: dict, fb_cfg: dict):
         llm_labeler=llm_labeler,
         platform_flags=cdl_cfg.get('platforms'),
         max_per_category=int(cdl_cfg.get('max_links_per_category', 5)),
+        blocklist_urls=cdl_cfg.get('blocklist_urls') or _DEFAULT_BLOCKLIST_URLS,
     )
+
+
+# Default blocklist — URLs that either live on scholarly-site chrome
+# (rendering infrastructure) or are generic frameworks that virtually every
+# ML paper references but which add noise rather than pointing at the paper's
+# own shared code/data. Editable / overridable via
+# `extractors.code_data_links.blocklist_urls` in config.yaml.
+_DEFAULT_BLOCKLIST_URLS = [
+    # ar5iv infrastructure (leaked into extraction from ar5iv's footer pre-scoping)
+    'https://github.com/dginev/ar5iv',
+    # arXiv infrastructure
+    'https://github.com/arxiv/arxiv-browse',
+    'https://github.com/arxiv/arxiv-docs',
+    # Framework / library repos — cited by many papers, rarely the paper's own code
+    'https://github.com/tensorflow/tensor2tensor',
+    'https://github.com/tensorflow/tensorflow',
+    'https://github.com/pytorch/pytorch',
+    'https://github.com/huggingface/transformers',
+    'https://github.com/huggingface/datasets',
+    'https://github.com/scikit-learn/scikit-learn',
+    'https://github.com/numpy/numpy',
+    'https://github.com/scipy/scipy',
+    'https://github.com/pandas-dev/pandas',
+    'https://github.com/jax-ml/jax',
+    'https://github.com/google/jax',
+]
 
 
 def get_extractor() -> DoiResolverExtractor:

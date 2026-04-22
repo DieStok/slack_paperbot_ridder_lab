@@ -39,6 +39,7 @@ class CodeDataEnricher(AbstractEnricher):
         llm_labeler=None,          # optional; built lazily in src/extractors/__init__
         platform_flags: Optional[dict] = None,
         max_per_category: int = 5,
+        blocklist_urls: Optional[Sequence[str]] = None,
     ):
         self._sources = list(sources)
         self._validator = validator
@@ -46,6 +47,11 @@ class CodeDataEnricher(AbstractEnricher):
         self._llm = llm_labeler
         self._platform_flags = platform_flags or {}
         self._max_per_category = max_per_category
+        # Normalize case + trailing slashes so config entries match what
+        # `classify()` produces.
+        self._blocklist = {
+            u.rstrip('/').lower() for u in (blocklist_urls or [])
+        }
         self._log = get_logger()
 
     # AbstractEnricher is not a `ChainTrace`-aware interface in the original
@@ -106,10 +112,13 @@ class CodeDataEnricher(AbstractEnricher):
         if not all_classified:
             return False
 
-        # Filter disabled platforms (config switch).
+        # Filter disabled platforms (config switch) AND the URL blocklist
+        # (infrastructure repos like dginev/ar5iv, generic framework repos
+        # like tensorflow/tensor2tensor — anything users don't want surfaced).
         filtered: List[ClassifiedLink] = [
             cl for cl in all_classified
             if platform_enabled(cl.platform, self._platform_flags)
+            and cl.url.rstrip('/').lower() not in self._blocklist
         ]
 
         # Dedup (normalized URL keeps first-occurrence order).

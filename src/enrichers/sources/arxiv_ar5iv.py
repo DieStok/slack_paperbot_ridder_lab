@@ -42,21 +42,30 @@ class ArxivAr5ivSource(LinkSource):
         if not html:
             return None, []
 
-        # Use BeautifulSoup to (a) grab every <a href="…"> for precise URL
-        # extraction and (b) produce a plain-text body the labeler can scan.
+        # Scope to the paper body so we don't harvest links from ar5iv's own
+        # footer (which promotes `github.com/dginev/ar5iv` and similar
+        # infrastructure repos). ar5iv renders papers inside
+        # `<article class="ltx_document">`; if we can't find that, fall back
+        # to the full document and trust the `INFRASTRUCTURE_REPOS` blocklist.
         soup = BeautifulSoup(html, 'lxml')
-        body_text = ' '.join(soup.get_text(' ').split())
+        scope = (
+            soup.find('article', class_='ltx_document')
+            or soup.find('article')
+            or soup.find(attrs={'class': 'ltx_page_main'})
+            or soup   # last resort
+        )
+        body_text = ' '.join(scope.get_text(' ').split())
 
         links: List[ClassifiedLink] = []
         seen: set[str] = set()
-        for a in soup.find_all('a', href=True):
+        for a in scope.find_all('a', href=True):
             href = a['href']
             cl = classify(href)
             if cl and cl.url not in seen:
                 seen.add(cl.url)
                 links.append(cl)
 
-        # Also sweep the body text for URLs that weren't in anchor tags
+        # Also sweep the scoped body text for URLs that weren't in anchor tags
         # (e.g., when the paper just writes a URL in prose).
         for cl in extract_from_text(body_text):
             if cl.url not in seen:
