@@ -1,0 +1,255 @@
+"""Format paper metadata as Slack Block Kit messages."""
+
+from typing import Dict, List, Any, Optional
+
+from ..models.paper_metadata import PaperMetadata
+from .citation_formatter import format_apa_citation, format_authors_short, extract_year
+
+
+def format_as_blocks(metadata: PaperMetadata) -> List[Dict[str, Any]]:
+    """
+    Format paper metadata as Slack Block Kit blocks.
+    
+    Only includes fields that are present (non-None).
+    
+    Args:
+        metadata: Paper metadata
+        
+    Returns:
+        List of Slack Block Kit block dicts
+    """
+    blocks = []
+    
+    # Header
+    blocks.append(create_header("📄 Research Paper"))
+    
+    # Divider
+    blocks.append(create_divider())
+    
+    # Title (large, bold)
+    if metadata.title:
+        blocks.append(create_section(f"*{metadata.title}*"))
+    
+    # Authors
+    if metadata.authors:
+        authors_text = format_authors_short(metadata.authors, max_display=4)
+        year = extract_year(metadata)
+        if year:
+            authors_text = f"{authors_text} ({year})"
+        blocks.append(create_section(f"👥 {authors_text}"))
+    
+    # Abstract
+    if metadata.abstract:
+        abstract = truncate_text(metadata.abstract, max_length=500)
+        blocks.append(create_section(f"📝 _{abstract}_"))
+    
+    # Links section
+    links = build_links_section(metadata)
+    if links:
+        blocks.append(create_section(links))
+    
+    # Divider before citation
+    blocks.append(create_divider())
+    
+    # APA Citation
+    citation = format_apa_citation(metadata)
+    if citation:
+        blocks.append(create_section("*📚 Citation (APA 7th)*"))
+        blocks.append(create_section(f"```{citation}```"))
+    
+    return blocks
+
+
+def format_as_blocks_compact(metadata: PaperMetadata) -> List[Dict[str, Any]]:
+    """
+    Format as a more compact Block Kit message.
+    
+    Args:
+        metadata: Paper metadata
+        
+    Returns:
+        List of Slack Block Kit blocks
+    """
+    blocks = []
+    
+    # Title as header
+    if metadata.title:
+        title_text = truncate_text(metadata.title, 100)
+        blocks.append(create_header(f"📄 {title_text}"))
+    
+    # Combined info section
+    info_parts = []
+    
+    if metadata.authors:
+        authors = format_authors_short(metadata.authors, max_display=3)
+        info_parts.append(f"*Authors:* {authors}")
+    
+    if metadata.doi:
+        info_parts.append(f"*DOI:* <https://doi.org/{metadata.doi}|{metadata.doi}>")
+    elif metadata.url:
+        info_parts.append(f"*Link:* <{metadata.url}|View Paper>")
+    
+    if info_parts:
+        blocks.append(create_section("\n".join(info_parts)))
+    
+    # Abstract (shorter)
+    if metadata.abstract:
+        abstract = truncate_text(metadata.abstract, max_length=300)
+        blocks.append(create_section(f"_{abstract}_"))
+    
+    return blocks
+
+
+# =============================================================================
+# Block Creation Helpers
+# =============================================================================
+
+def create_header(text: str) -> Dict[str, Any]:
+    """
+    Create a header block.
+    
+    Args:
+        text: Header text (plain text, no markdown)
+        
+    Returns:
+        Header block dict
+    """
+    return {
+        "type": "header",
+        "text": {
+            "type": "plain_text",
+            "text": text[:150],  # Slack limit
+            "emoji": True
+        }
+    }
+
+
+def create_section(text: str) -> Dict[str, Any]:
+    """
+    Create a section block with markdown.
+    
+    Args:
+        text: Section text (supports Slack mrkdwn)
+        
+    Returns:
+        Section block dict
+    """
+    return {
+        "type": "section",
+        "text": {
+            "type": "mrkdwn",
+            "text": text[:3000]  # Slack limit
+        }
+    }
+
+
+def create_divider() -> Dict[str, Any]:
+    """
+    Create a divider block.
+    
+    Returns:
+        Divider block dict
+    """
+    return {"type": "divider"}
+
+
+def create_context(elements: List[str]) -> Dict[str, Any]:
+    """
+    Create a context block (small, muted text).
+    
+    Args:
+        elements: List of text elements
+        
+    Returns:
+        Context block dict
+    """
+    return {
+        "type": "context",
+        "elements": [
+            {"type": "mrkdwn", "text": el[:500]}
+            for el in elements[:10]
+        ]
+    }
+
+
+# =============================================================================
+# Helper Functions
+# =============================================================================
+
+def build_links_section(metadata: PaperMetadata) -> str:
+    """
+    Build the links section text.
+    
+    Args:
+        metadata: Paper metadata
+        
+    Returns:
+        Formatted links text
+    """
+    links = []
+    
+    if metadata.doi:
+        links.append(f"• *DOI:* <https://doi.org/{metadata.doi}|{metadata.doi}>")
+    
+    if metadata.arxiv_id:
+        links.append(f"• *arXiv:* <https://arxiv.org/abs/{metadata.arxiv_id}|{metadata.arxiv_id}>")
+    
+    if metadata.url and not metadata.arxiv_id:
+        # Don't duplicate if we already have arxiv link
+        links.append(f"• *Paper:* <{metadata.url}|View on {metadata.publisher}>")
+    
+    if links:
+        return "🔗 *Links*\n" + "\n".join(links)
+    
+    return ""
+
+
+def truncate_text(text: str, max_length: int = 500) -> str:
+    """
+    Truncate text to max length with ellipsis.
+    
+    Tries to break at word boundary.
+    
+    Args:
+        text: Text to truncate
+        max_length: Maximum length
+        
+    Returns:
+        Truncated text
+    """
+    if len(text) <= max_length:
+        return text
+    
+    # Try to break at word boundary
+    truncated = text[:max_length]
+    last_space = truncated.rfind(' ')
+    
+    if last_space > max_length * 0.8:  # Only if space is reasonably close to end
+        truncated = truncated[:last_space]
+    
+    return truncated.rstrip('.,;:') + "..."
+
+
+def get_fallback_text(metadata: PaperMetadata) -> str:
+    """
+    Get fallback plain text for notifications.
+    
+    Slack uses this for notifications and accessibility.
+    
+    Args:
+        metadata: Paper metadata
+        
+    Returns:
+        Plain text summary
+    """
+    parts = ["📄 Paper:"]
+    
+    if metadata.title:
+        parts.append(metadata.title)
+    
+    if metadata.authors:
+        parts.append(f"by {', '.join(metadata.authors[:2])}")
+        if len(metadata.authors) > 2:
+            parts.append("et al.")
+    
+    return " ".join(parts)

@@ -1,0 +1,59 @@
+# Slack Paper Bot Configuration
+
+slack:
+  # Channel to monitor (name for reference, actual ID in .env)
+  channel_name: "fyi-papers"
+  # Reply in thread (true) or as separate message (false)
+  reply_in_thread: true
+  # How far back to look for messages on first run (hours)
+  initial_lookback_hours: 24
+  # Maximum age of messages to process (days) - ignore older messages
+  # Set to 0 or remove to process all messages
+  max_message_age_days: 180
+
+# Supported publisher domains
+publishers:
+  supported:
+    - arxiv.org
+    - biorxiv.org
+    - medrxiv.org
+    - nature.com
+    - cell.com
+    - science.org
+    - sciencemag.org
+  
+  # Code platforms - ignore these URLs
+  code_platforms:
+    - github.com
+    - gitlab.com
+    - huggingface.co
+    - bitbucket.org
+  
+  # Blog platforms - ignore these URLs
+  blogs:
+    - medium.com
+    - substack.com
+    - wordpress.com
+    - blogspot.com
+
+# HTTP settings for fetching papers
+http:
+  timeout: 15
+  max_retries: 3
+  # Delay between retries (seconds)
+  retry_delay: 2
+
+# Logging configuration
+logging:
+  level: INFO
+  # Log file path (relative to project root)
+  file: logs/paper_bot.log
+  # Max log file size in MB before rotation
+  max_size_mb: 10
+  # Number of backup files to keep
+  backup_count: 5
+
+# State persistence
+state:
+  # File to track processed messages
+  file: data/processed_messages.json
