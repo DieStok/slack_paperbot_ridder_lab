@@ -4,9 +4,9 @@
 slack:
   channel_name: "fyi-papers"
   reply_in_thread: true
-  initial_lookback_hours: 24
+  initial_lookback_hours: 480
   # Ignore messages older than this (days). Set 0 or remove to disable the cap.
-  max_message_age_days: 10
+  max_message_age_days: 20
 
   # Multi-paper-post handling (plan 2026-04-22-feat-code-data-link-enrichment).
   # When a single Slack message contains N supported paper URLs, the bot resolves
