@@ -231,6 +231,28 @@ dryrun:
 
 # Diagnostic output — attach ChainTrace summary to every live post + dry-run row
 diagnostic_output: true
+# SLURM dispatcher/worker model (plan 2026-04-22-feat-sbatch-per-message-worker).
+# The cron fires `run.py` on the submit node in dispatcher mode: for each
+# unprocessed Slack parent message with ≥1 paper URL it submits one sbatch
+# worker job that does the actual resolving + posting on a compute node.
+slurm:
+  worker:
+    time_min: 20                   # per-parent wall-clock budget
+    mem_gb: 4                      # chromium + resolvers; raise if OOM
+    cpus: 2
+    account: "compgen"
+    gres: ""                       # usually empty — Ollama GPU is sbatched separately
+    partition: ""                  # e.g. "short" on partitions with short-job queues
+    # Reclaim window for stale in-flight entries = time_min + grace_extra_min.
+    # If a worker's SLURM time runs out without marking state done, the next
+    # dispatcher fire will release the claim and resubmit.
+    grace_extra_min: 5
+
+dispatcher:
+  # File used by fcntl.flock to prevent concurrent cron fires from
+  # double-dispatching. Relative to project root.
+  lock_file: "data/dispatcher.lock"
+
 diagnostics:
   upgrade_checks:
     enabled: true

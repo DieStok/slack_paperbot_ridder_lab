@@ -10,6 +10,7 @@ Mermaid diagrams of the bot's architecture. All render natively on GitHub and in
 | [04-fallback-chain.md](04-fallback-chain.md) | crawl4ai + Ollama LLM metadata fallback |
 | [05-multi-paper-post.md](05-multi-paper-post.md) | URL ordering, cap, layout dispatch, threaded posting |
 | [06-module-dependencies.md](06-module-dependencies.md) | Package-level import graph |
+| [07-dispatcher-worker.md](07-dispatcher-worker.md) | State transitions + dispatcher/worker flows for the sbatch-per-message model |
 
 ## Render to static images (optional)
 

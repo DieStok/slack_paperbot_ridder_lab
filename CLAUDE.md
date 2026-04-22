@@ -5,13 +5,30 @@ Slack bot that detects academic paper links in a channel and posts threaded repl
 ## Architecture at a glance
 
 ```
-Slack message → url_processor → extractors.resolve(url) → Slack reply
-                                         │
-  Locator (URL → DOI or arXiv ID) → Resolver(s) → Enricher(s) → [legacy HTML] → crawl4ai+LLM
-      Nature/Cell/SD/Science/OUP/         CrossRef  NCBI      (flag-gated;   (sbatch-booted
-      bioRxiv/arXiv/GenericDoi            OpenAlex  EuroPMC    default off)   Ollama on HPC)
-                                          arXivAPI
+cron (submit node)
+  → run.py = dispatcher (flock data/dispatcher.lock)
+      → fetch Slack msgs → filter → claim state in_flight
+      → sbatch ONE worker per parent message  ─┐
+                                               │
+                                               ▼
+                                    run.py --only-parent-ts <ts>  (compute node)
+                                      → fetch the single msg
+                                      → url_processor → extractors.resolve(url) per URL
+                                           │
+                                           │  Locator (URL → DOI/arXiv ID)
+                                           │   → Resolver(s)     CrossRef, NCBI,
+                                           │                     OpenAlex, EuroPMC,
+                                           │                     arXivAPI
+                                           │   → Enricher(s)     + CodeDataEnricher
+                                           │   → [legacy HTML]   flag-gated
+                                           │   → crawl4ai+LLM    last resort
+                                           │                     (Ollama sbatched from worker)
+                                      → post Slack replies
+                                      → write data/post_logs/<stamp>-<ts>.html
+                                      → state.mark_done
 ```
+
+Stale in_flight entries (worker crashed / OOM / SLURM timeout) are reclaimed by the next dispatcher fire after `slurm.worker.time_min + grace_extra_min` minutes.
 
 Multi-paper posts → one threaded reply per paper (default `chunked` layout, 4 cards/reply, cap 10).
 
@@ -23,7 +40,8 @@ Diagnostics (`diagnostic_output: true` in config): every Slack reply carries a c
 
 | Where | What |
 |---|---|
-| `src/bot.py` | `run_bot` + `main_dry_run`; orchestrates messages → enforces cap → dispatches layout |
+| `src/bot.py` | `run_dispatcher` (submit node, flock+sbatch fan-out) + `run_worker` (one parent-ts per sbatch job) + `main_dry_run`. |
+| `src/slurm/worker_submit.py` | Builds + submits one sbatch per Slack parent message; `scancel` helper. Config at `slurm.worker.*`. |
 | `src/url_processor.py` | `get_all_paper_urls` (order-preserving), `process_message` |
 | `src/extractors/__init__.py` | Wires the DOI-first chain; `_build_code_data_enricher` |
 | `src/extractors/base_extractor.py` | `Locator` / `Resolver` / `AbstractEnricher` / `DoiResolverExtractor` |
