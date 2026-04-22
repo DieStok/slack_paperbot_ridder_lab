@@ -332,6 +332,22 @@ The `:arrow_up:` line only appears when `UpgradeChecker` (in `src/upgrades/versi
 
 In dry-run mode, the HTML report includes a dedicated Upgrades panel at the top plus a per-card `<details>` block with the full chain trace (step-by-step timings, crawl4ai artifact paths, LLM token counts).
 
+### Live-run audit log
+
+Every **live** cron fire also writes a gitignored `data/post_logs/YYYY-MM-DD-HHMM.html` with the same template as the dry-run report — one row per paper, full ChainTrace, Code & Data section mirror. Open the file in a browser after the fact to spot posts that resolved but rendered poorly (missing links, wrong publisher, `(n.d.)` citation, ...).
+
+Controlled via `config/config.yaml`:
+
+```yaml
+diagnostics:
+  post_logs:
+    enabled: true
+    retention_days: 30          # auto-prune older files on each run
+    output_dir: "data/post_logs"
+```
+
+Set `enabled: false` to turn it off entirely.
+
 ---
 
 ## Repository layout

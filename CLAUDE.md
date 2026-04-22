@@ -33,6 +33,7 @@ Diagnostics (`diagnostic_output: true` in config): every Slack reply carries a c
 | `src/llm/` | Reusable Ollama client + sbatch runner + Pydantic schemas |
 | `src/formatters/` | `slack_formatter` (Block Kit), `html_formatter` (dry-run), `multipaper_renderer` (chunked/compact/per_paper) |
 | `src/diagnostics.py` | `ChainTrace`, `StepTiming`, `UpgradeAvailable` |
+| `src/post_log.py` | Gitignored HTML audit log per live run → `data/post_logs/YYYY-MM-DD-HHMM.html`; auto-pruned after `diagnostics.post_logs.retention_days` (30d default). |
 | `config/config.yaml` | Single source of truth. Comments describe each knob. |
 | `scripts/delete_bot_messages.py` | Ops utility — delete bot's own posts via chat.delete. Modes: `--all --lookback-hours N` / `--parent-ts TS…` / `--reply-ts TS…`. Flags: `--dry-run`, `--clear-state`. |
 
