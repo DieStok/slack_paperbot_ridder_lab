@@ -186,6 +186,40 @@ Entries are tagged with a trailing `# <name>` comment (default `slack-bot-de-rid
 
 Cron can express "every N minutes" cleanly only when N divides 60. The script rejects misaligned intervals (e.g. 1h15m = 75 min) with an actionable suggestion instead of silently firing at wrong times.
 
+### 8. Deleting bot messages
+
+Sometimes you want to undo recent posts — test iterations, a bad resolve, or a paper the bot shouldn't have annotated. `scripts/delete_bot_messages.py` wraps Slack's [`chat.delete`](https://docs.slack.dev/reference/methods/chat.delete) with three modes:
+
+```bash
+# Preview — lists targets as (bot-reply-ts, parent-ts, text-preview); deletes nothing
+uv run scripts/delete_bot_messages.py --all --lookback-hours 48 --dry-run
+
+# Delete every bot message in the last 48 h
+uv run scripts/delete_bot_messages.py --all --lookback-hours 48
+
+# Delete bot replies under specific parent (original-post) ts values
+uv run scripts/delete_bot_messages.py --parent-ts 1776686397.003369 1776429796.436539
+
+# Pass-through chat.delete on exact bot-reply ts values (no thread lookup)
+uv run scripts/delete_bot_messages.py --reply-ts 1776846494.574979
+
+# Bonus: --clear-state also forgets the parent ts in data/processed_messages.json
+# so the next `run.py` will re-post fresh replies for those papers.
+uv run scripts/delete_bot_messages.py --all --lookback-hours 48 --clear-state
+```
+
+Safety:
+- **Only messages where `user == our_bot_user_id` are deleted.** Human messages and other bots' posts are never touched, even if you pass their ts explicitly.
+- Rate-paced at 0.3 s between API calls (well under Slack's 50/min cap); re-tries once on `ratelimited` honoring the `Retry-After` header.
+- `--dry-run` emits a preview table and exits without touching Slack.
+
+Typical "re-test fresh" workflow:
+
+```bash
+uv run scripts/delete_bot_messages.py --all --lookback-hours 48 --clear-state
+uv run run.py --lookback-hours 48       # re-posts with the latest formatter/code
+```
+
 ---
 
 ## Phase 2 — the crawl4ai + LLM fallback
@@ -342,6 +376,8 @@ slack-paper-bot/
 ├── notebooks/dry_run.ipynb         # interactive pre-/ce/ notebook (still works)
 ├── run.py                          # cron entry + --dry-run / --lookback-hours / --open flags
 ├── set_cron_job.sh                 # install/remove cron entry (supports --minutes, --hours, --daily-at, --name, --remove)
+├── scripts/
+│   └── delete_bot_messages.py      # chat.delete wrapper: --all | --parent-ts | --reply-ts, --dry-run, --clear-state
 ├── browsers/                       # repo-local Playwright chromium (gitignored)
 ├── browser-profile/                # managed-browser profile for Cloudflare bypass (gitignored)
 ├── data/                           # processed_messages.json, ollama_endpoint.txt, upgrade_cache/

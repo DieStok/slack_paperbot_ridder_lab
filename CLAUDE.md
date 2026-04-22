@@ -34,6 +34,7 @@ Diagnostics (`diagnostic_output: true` in config): every Slack reply carries a c
 | `src/formatters/` | `slack_formatter` (Block Kit), `html_formatter` (dry-run), `multipaper_renderer` (chunked/compact/per_paper) |
 | `src/diagnostics.py` | `ChainTrace`, `StepTiming`, `UpgradeAvailable` |
 | `config/config.yaml` | Single source of truth. Comments describe each knob. |
+| `scripts/delete_bot_messages.py` | Ops utility — delete bot's own posts via chat.delete. Modes: `--all --lookback-hours N` / `--parent-ts TS…` / `--reply-ts TS…`. Flags: `--dry-run`, `--clear-state`. |
 
 ## Running
 
@@ -51,6 +52,11 @@ uv run run.py --all-messages                   # ignore max_message_age_days
 
 ./set_cron_job.sh --minutes 10                 # install cron entry
 ./set_cron_job.sh --remove                     # remove it
+
+# Undo bot posts (chat.delete wrapper; only touches OUR bot's messages)
+uv run scripts/delete_bot_messages.py --all --lookback-hours 48 --dry-run
+uv run scripts/delete_bot_messages.py --all --lookback-hours 48 --clear-state   # + re-post on next run.py
+uv run scripts/delete_bot_messages.py --parent-ts 1776686397.003369
 ```
 
 ## Testing
